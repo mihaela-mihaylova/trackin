@@ -5,7 +5,8 @@ import numpy as np
 
 
 def link_matrices(detections, t, max_score, score_func, tracked):
-    """The links from the detections in frame `t` to those in frame t+1.
+    """The links from the detections in frame `t` to those in frame t+1
+    (`detections` is a Detections).
 
     Returns three tables (numpy arrays) `(cost, allowed, weight)`, each with
     one row per detection in frame t and one column per detection in frame
@@ -20,8 +21,8 @@ def link_matrices(detections, t, max_score, score_func, tracked):
       same earlier track are always linked, whatever their cost.
     - weight: what the link costs in the tracking graph: the cost, and
       cost / max_score for two detections of the same earlier track."""
-    source = detections[t]
-    target = detections[t + 1]
+    source = detections.frame(t)
+    target = detections.frame(t + 1)
     n, m = len(source), len(target)
     if n == 0 or m == 0:
         return np.zeros((n, m)), np.zeros((n, m), dtype=bool), np.zeros((n, m))

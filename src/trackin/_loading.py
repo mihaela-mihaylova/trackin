@@ -204,7 +204,7 @@ def open_track_file(w, csv_path):
         session = w.state.session
         # this session's accepted tracks, numbered after the track file's
         session_df = tracks_table(session.accepted, session.detections,
-                                  session.extra_columns, first_track_no=max_track_no + 1)
+                                  first_track_no=max_track_no + 1)
         combined_df, combined_extra_columns = combine_tracks(track_df, session_df)
         combined_df.to_csv(os.path.join(w.state.output_folder, upd_track_file), index=False)
         if session.accepted:

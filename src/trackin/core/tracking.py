@@ -20,7 +20,7 @@ def calculate_score(x1,y1,x2,y2,score):
 # this function generates a graph, where nodes correspond to detections in frames (time points)
 def generate_graph(points, max_score, score_func, tracked):
     # this is the number of frames (time points)
-    t_max = len(points)
+    t_max = points.n_frames
 
     # to save list of nodes per frame, used for adding STXY-edges
     nodes_per_frame = [[] for _ in range(t_max)]
@@ -38,9 +38,9 @@ def generate_graph(points, max_score, score_func, tracked):
     G = nx.DiGraph()  
    
     # iterate over frames(time points) and detections contained in those and generate nodes
-    for t, pt in enumerate(points):
+    for t in range(t_max):
         # add the detection nodes contained in frame t
-        for i, pti in enumerate(pt):
+        for i, pti in enumerate(points.frame(t)):
             if not tracked:
                 G.add_node(f"D_{t}_{i}", time_point = t, idx = i, y=pti.y, x=pti.x, displ_y=int(pti.displ_y), displ_x=int(pti.displ_x), type = 'D')
             else:
@@ -58,7 +58,7 @@ def generate_graph(points, max_score, score_func, tracked):
         for i, j in zip(*np.nonzero(allowed)):
             G.add_edge(f"D_{t}_{i}", f"D_{t+1}_{j}", weight=weight[i, j].item())
 
-    G = add_stxy_nodes_and_edges(G, num_frames=len(points), max_score=max_score, nodes_per_frame=nodes_per_frame)
+    G = add_stxy_nodes_and_edges(G, num_frames=t_max, max_score=max_score, nodes_per_frame=nodes_per_frame)
  
     return G
 
@@ -133,8 +133,8 @@ def generate_tracks(graph, detections, max_num=math.inf, debug = False):
         return []
     else:
         tracks = []
-        for d in detections:
-            tracks.append([None]*len(d))
+        for t in range(detections.n_frames):
+            tracks.append([None]*len(detections.frame(t)))
         current_track = 1   
     # iterate while there are still D nodes in the list of nodes
     # check if the graph has D nodes - if not, return an empty list

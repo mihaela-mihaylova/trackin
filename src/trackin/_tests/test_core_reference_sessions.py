@@ -32,13 +32,13 @@ def save_accepted_track(session, folder):
     """Append the track just accepted to the session file, as a program
     using the core does after accepting."""
     append_to_session_file(folder / "session.csv", len(session.accepted), session.accepted[-1],
-                           session.detections, session.extra_columns)
+                           session.detections)
 
 
 def save_leftover_file(session, folder):
     """Write the session's available detections to the leftover file, as a
     program using the core does after accepting or deleting a segment."""
-    write_leftover_file(folder / "leftover.csv", session.detections, session.extra_columns)
+    write_leftover_file(folder / "leftover.csv", session.detections)
 
 
 def copy_of_proposal(session):
@@ -48,7 +48,7 @@ def copy_of_proposal(session):
 
 def index_at(session, frame, y, x):
     """Which detection in `frame` is at (y, x)."""
-    return next(i for i, d in enumerate(session.detections[frame]) if (d.y, d.x) == (y, x))
+    return next(i for i, d in enumerate(session.detections.frame(frame)) if (d.y, d.x) == (y, x))
 
 
 def replay_edits(folder):
@@ -139,7 +139,7 @@ SESSIONS = {
 
 def available(session, t):
     """The indices of the available detections in frame t."""
-    return [i for i, d in enumerate(session.detections[t]) if d.active]
+    return [i for i, d in enumerate(session.detections.frame(t)) if d.active]
 
 
 def replay_edits_by_rules(folder, detections, **settings):
@@ -148,7 +148,7 @@ def replay_edits_by_rules(folder, detections, **settings):
     accept until nothing is left. Notes the frame (and detection) each edit
     used, and the edited track and the counts after it."""
     session = load(detections, folder, **settings)
-    n_frames = len(session.detections)
+    n_frames = session.detections.n_frames
     track = copy_of_proposal(session)
     steps = []
 

@@ -12,7 +12,7 @@ import trackin._loading as _loading
 import trackin._navigation as _navigation
 import trackin.core.io as core_io
 import trackin._widget as widget
-from trackin.core.detection import Detection
+from trackin.core.detection import Detection, Detections
 from trackin.core.session import Session
 from trackin._loading import add_white_border
 from trackin.core.io import check_and_add_displ_cols, generate_upd_track_filename, write_leftover_file
@@ -91,12 +91,12 @@ def test_session_from_dataframe_keeps_empty_frames():
     )
     data = Session.from_dataframe(df, n_frames=5).detections
 
-    assert len(data) == 5  # one entry per image
-    assert data[0] == [Detection(10, 11)]
-    assert data[1] == [Detection(20, 22), Detection(21, 23)]
-    assert data[2] == []  # empty frame stays empty instead of shifting
-    assert data[3] == [Detection(30, 33)]
-    assert data[4] == []
+    assert data.n_frames == 5  # one entry per image
+    assert data.frame(0) == [Detection(10, 11)]
+    assert data.frame(1) == [Detection(20, 22), Detection(21, 23)]
+    assert data.frame(2) == []  # empty frame stays empty instead of shifting
+    assert data.frame(3) == [Detection(30, 33)]
+    assert data.frame(4) == []
 
 
 def test_check_image_numbering_accepts_consecutive_names():
@@ -194,11 +194,11 @@ def test_add_white_border_rgb():
 
 
 def test_write_leftover_file(tmp_path):
-    data = [
+    data = Detections([
         [Detection(10, 20, 1, -1), Detection(50, 60, active=False)],  # frame 0: one real, one deleted
         [Detection(30, 40, 0, 2)],  # frame 1: one real
-    ]
-    write_leftover_file(tmp_path / "out.csv", data, [])
+    ])
+    write_leftover_file(tmp_path / "out.csv", data)
 
     lines = (tmp_path / "out.csv").read_text().splitlines()
 
@@ -212,7 +212,7 @@ def test_write_leftover_file(tmp_path):
 
 
 def test_write_leftover_file_empty_data_writes_header_only(tmp_path):
-    write_leftover_file(tmp_path / "out.csv", [], [])
+    write_leftover_file(tmp_path / "out.csv", Detections())
 
     lines = (tmp_path / "out.csv").read_text().splitlines()
 
@@ -258,7 +258,7 @@ def test_refresh_stats_shows_the_counts_only_when_there_is_a_graph(qapp):
     widget.TrackinWidget.refresh_stats(stand_in)
     assert stand_in.dets_label.isHidden() and stand_in.conns_label.isHidden()
 
-    stand_in.state.session.detections = [[Detection(10, 10)], [Detection(12, 12)]]
+    stand_in.state.session.detections = Detections([[Detection(10, 10)], [Detection(12, 12)]])
     stand_in.state.session.graph = generate_graph(
         stand_in.state.session.detections, max_score=1600, score_func="squared", tracked=False)
     counts = stand_in.state.session.stats()
@@ -281,9 +281,8 @@ def test_clear_detections_and_tracks_resets_plugin_state_and_ui():
 
     # Seed state as if a full session (images, detections, and a loaded
     # track file) had already happened for the *previous* dataset
-    w.state.session.detections = [[(1, 2, 0, 0)]]
+    w.state.session.detections = Detections([[Detection(1, 2, prior_track=7)]], has_prior_tracks=True)
     w.state.track = [0]
-    w.state.session.has_prior_tracks = True
     w.state.max_prior_track_id = 7
     w.state.session.graph = object()  # value doesn't matter, only that it's reset to None
     w.state.session.accepted = [[0], [0], [0]]  # three tracks accepted before
@@ -297,9 +296,9 @@ def test_clear_detections_and_tracks_resets_plugin_state_and_ui():
 
     w.clear_detections_and_tracks()
 
-    assert w.state.session.detections == []
+    assert w.state.session.detections.n_frames == 0
     assert w.state.track == []
-    assert w.state.session.has_prior_tracks is False
+    assert w.state.session.detections.has_prior_tracks is False
     assert w.state.max_prior_track_id is None
     assert w.state.session.graph is None
     assert w.state.session.accepted == []
@@ -707,25 +706,25 @@ def test_session_from_dataframe_stores_extra_values():
     session = Session.from_dataframe(df, n_frames=3)
     data = session.detections
 
-    assert session.extra_columns == ["label", "area"]
-    assert session.has_prior_tracks is False
-    assert data[0] == [Detection(10, 20, extra=("cell_A", 350.5))]
-    assert type(data[0][0].y) is int  # not turned into a decimal or text
-    assert data[1] == []  # empty frame
-    assert data[2] == [Detection(30, 40, extra=("cell_B", 410.0))]
+    assert data.extra_columns == ["label", "area"]
+    assert data.has_prior_tracks is False
+    assert data.frame(0) == [Detection(10, 20, extra=("cell_A", 350.5))]
+    assert type(data[(0, 0)].y) is int  # not turned into a decimal or text
+    assert data.frame(1) == []  # empty frame
+    assert data.frame(2) == [Detection(30, 40, extra=("cell_B", 410.0))]
 
 
 def test_write_leftover_file_writes_extra_columns(tmp_path):
     """The leftover file has the extra columns after the standard ones. A
     value containing a comma is put in quotes so it stays one cell, a missing
     value is left blank, and a deleted detection is still left out."""
-    data = [
+    data = Detections([
         # frame 0: one real, one deleted
         [Detection(10, 20, extra=(7, "cell_A")), Detection(50, 60, active=False, extra=(8, "x, y"))],
         [Detection(30, 40, extra=(9, float("nan")))],
-    ]
+    ], extra_columns=["label", "note"])
 
-    write_leftover_file(tmp_path / "out.csv", data, ["label", "note"])
+    write_leftover_file(tmp_path / "out.csv", data)
 
     lines = (tmp_path / "out.csv").read_text().splitlines()
     assert lines == [
@@ -741,12 +740,10 @@ def test_accept_track_writes_extra_columns(tmp_path):
     detections' extra values into the leftover file. A value containing a
     comma is put in quotes."""
     w = stand_in_widget()
-    w.state.session.has_prior_tracks = False
-    w.state.session.detections = [
+    w.state.session.detections = Detections([
         [Detection(10, 10, extra=(7, "cell_A")), Detection(50, 50, extra=(8, "x, y"))],
         [Detection(12, 12, extra=(9, float("nan")))],
-    ]
-    w.state.session.extra_columns = ["label", "note"]
+    ], extra_columns=["label", "note"])
     w.state.track = [0, 0]  # first detection of frame 0, then of frame 1
     w.state.max_prior_track_id = None
     w.state.output_folder = str(tmp_path)
@@ -775,9 +772,8 @@ def test_add_detection_gets_no_value_in_extra_columns(tmp_path):
     file, so it gets -1 (NO_VALUE) in every extra column, in memory and in
     the leftover file."""
     w = stand_in_widget()
-    w.state.session.has_prior_tracks = False
-    w.state.session.detections = [[Detection(10, 10, extra=(7,))], [Detection(20, 20, extra=(8,))]]
-    w.state.session.extra_columns = ["label"]
+    w.state.session.detections = Detections([[Detection(10, 10, extra=(7,))], [Detection(20, 20, extra=(8,))]],
+                                            extra_columns=["label"])
     w.state.track = [0, 0]
     w.state.current_frame = 0
     w.state.output_folder = str(tmp_path)
@@ -799,7 +795,7 @@ def test_add_detection_gets_no_value_in_extra_columns(tmp_path):
 
     _interaction.add_detection(w, layer, event)
 
-    added = w.state.session.detections[0][1]
+    added = w.state.session.detections[(0, 1)]
     assert added.extra == (-1,)
     assert added.added is True
     assert (tmp_path / "leftover.csv").read_text().splitlines() == [
@@ -911,9 +907,9 @@ def test_accept_track_writes_combined_file_in_its_column_order(tmp_path):
         "0,5,5,0,0,3,4,good,-1\n"
     )
     w = stand_in_widget()
-    w.state.session.has_prior_tracks = False
-    w.state.session.detections = [[Detection(10, 10, extra=(7, "cell_A"))], [Detection(12, 12, extra=(8, "cell_A"))]]
-    w.state.session.extra_columns = ["label", "note"]
+    w.state.session.detections = Detections(
+        [[Detection(10, 10, extra=(7, "cell_A"))], [Detection(12, 12, extra=(8, "cell_A"))]],
+        extra_columns=["label", "note"])
     w.state.combined_extra_columns = ["label", "quality", "note"]
     w.state.track = [0, 0]
     w.state.max_prior_track_id = 3
@@ -1030,9 +1026,9 @@ def test_session_from_dataframe_with_track_no_has_prior_tracks():
 
     session = Session.from_dataframe(df, n_frames=2)
 
-    assert session.has_prior_tracks is True
-    assert session.detections[0][0].prior_track == 7
-    assert session.extra_columns == []
+    assert session.detections.has_prior_tracks is True
+    assert session.detections[(0, 0)].prior_track == 7
+    assert session.detections.extra_columns == []
 
 
 def test_accept_and_delete_segment_write_the_leftover_file(tmp_path):
@@ -1097,7 +1093,8 @@ def test_open_detections_starts_a_tracking_session(tmp_path):
     _loading.open_detections(w, str(detections_file))
 
     assert w.state.csv_loaded
-    assert [len(frame) for frame in w.state.session.detections] == [1, 1]
+    detections = w.state.session.detections
+    assert [len(detections.frame(t)) for t in range(detections.n_frames)] == [1, 1]
     assert w.state.track == [0, 0]
     assert w.state.output_folder == str(tmp_path)
     assert w.state.session_file.startswith("track_session_detections_")

@@ -27,12 +27,12 @@ def update_image(w):
         w.viewer.camera.center = current_center
 
     # Ensure the detections are loaded, then overlay points and lines
-    if w.state.csv_loaded and w.state.session.detections is not None:
+    if w.state.csv_loaded:
         # Get the frame number from the current image file name
         frame_number = int(os.path.splitext(os.path.basename(w.state.image_files[w.state.current_frame]))[0])
         # Ensure the frame number is within the range of the detections
-        if 0 <= frame_number < len(w.state.session.detections):
-            frame_data = w.state.session.detections[frame_number]
+        if 0 <= frame_number < w.state.session.detections.n_frames:
+            frame_data = w.state.session.detections.frame(frame_number)
             # Also called for a frame without detections, so the previous
             # frame's points are cleared instead of staying on screen
             # the positions of the frame's detections, which are drawn; a
@@ -132,7 +132,7 @@ def overlay_points(w, frame_data):
     for t in range(len(w.state.track)):
         track_idx = w.state.track[t]
         if track_idx != -1:
-            d = w.state.session.detections[t][track_idx]
+            d = w.state.session.detections[(t, track_idx)]
             y, x = d.y, d.x
             track_points.append([y, x])
 

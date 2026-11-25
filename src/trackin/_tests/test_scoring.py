@@ -3,7 +3,7 @@ import math
 import numpy as np
 import pytest
 
-from trackin.core.detection import Detection
+from trackin.core.detection import Detection, Detections
 from trackin.core.scoring import link_matrices
 from trackin.core.tracking import generate_graph
 
@@ -19,7 +19,7 @@ def test_link_matrices_scores_each_pair_from_the_predicted_position():
         # 0, 37 and 47 px from the prediction
         [Detection(y=10, x=113), Detection(y=10, x=150), Detection(y=10, x=160)],
     ]
-    cost, allowed, weight = link_matrices(detections, 0, 1600, 'squared', False)
+    cost, allowed, weight = link_matrices(Detections(detections),0, 1600, 'squared', False)
     assert cost.tolist() == [[0, 37 * 37, 47 * 47]]
     assert allowed.tolist() == [[True, True, False]]
     assert weight.tolist() == [[0, 1369, 2209]]
@@ -32,7 +32,7 @@ def test_link_matrices_uses_y_and_x_and_one_row_per_detection():
         [Detection(y=0, x=0), Detection(y=100, x=100, displ_y=-70, displ_x=-60)],
         [Detection(y=30, x=40)],
     ]
-    cost, allowed, _ = link_matrices(detections, 0, 1600, 'squared', False)
+    cost, allowed, _ = link_matrices(Detections(detections),0, 1600, 'squared', False)
     # row 0: predicted at (0, 0); row 1: predicted at (30, 40)
     assert cost.tolist() == [[2500], [0]]
     assert allowed.tolist() == [[False], [True]]
@@ -42,10 +42,10 @@ def test_link_matrices_linear_score_is_the_distance():
     """With score_func 'linear' the cost is the distance itself, compared
     with max_score as a distance."""
     detections = [[Detection(y=0, x=0)], [Detection(y=30, x=40), Detection(y=0, x=41)]]
-    cost, allowed, weight = link_matrices(detections, 0, 40, 'linear', False)
+    cost, allowed, weight = link_matrices(Detections(detections),0, 40, 'linear', False)
     assert cost.tolist() == [[50.0, 41.0]]
     assert allowed.tolist() == [[False, False]]
-    cost, allowed, weight = link_matrices(detections, 0, 50, 'linear', False)
+    cost, allowed, weight = link_matrices(Detections(detections),0, 50, 'linear', False)
     assert allowed.tolist() == [[True, True]]
     assert weight.tolist() == [[50.0, 41.0]]
 
@@ -60,7 +60,7 @@ def test_link_matrices_always_links_the_same_earlier_track():
         [Detection(y=0, x=100, prior_track=1), Detection(y=0, x=10, prior_track=2),
          Detection(y=0, x=-100, prior_track=2)],
     ]
-    cost, allowed, weight = link_matrices(detections, 0, 1600, 'squared', True)
+    cost, allowed, weight = link_matrices(Detections(detections),0, 1600, 'squared', True)
     assert cost.tolist() == [[10000, 100, 10000]]
     assert allowed.tolist() == [[True, True, False]]
     assert weight.tolist() == [[10000 / 1600, 100, 10000]]
@@ -70,7 +70,7 @@ def test_link_matrices_with_an_empty_frame_has_no_links():
     """A frame without detections gives tables with no rows or no columns."""
     detections = [[Detection(y=0, x=0), Detection(y=5, x=5)], [], [Detection(y=0, x=0)]]
     for t, shape in [(0, (2, 0)), (1, (0, 1))]:
-        cost, allowed, weight = link_matrices(detections, t, 1600, 'squared', False)
+        cost, allowed, weight = link_matrices(Detections(detections),t, 1600, 'squared', False)
         assert cost.shape == allowed.shape == weight.shape == shape
 
 
@@ -122,7 +122,7 @@ def test_generate_graph_makes_the_same_links_as_one_pair_at_a_time(score_func, m
     order, as working through one pair of detections at a time. The order
     matters: it decides which of two equally good tracks is proposed."""
     points = generated_movie(seed=1, tracked=tracked)
-    G = generate_graph(points, max_score, score_func, tracked)
+    G = generate_graph(Detections(points), max_score, score_func, tracked)
     links = [(u, v, w) for u, v, w in G.edges(data='weight')
              if G.nodes[u]['type'] == 'D' and G.nodes[v]['type'] == 'D']
     assert links == links_one_pair_at_a_time(points, max_score, score_func, tracked)

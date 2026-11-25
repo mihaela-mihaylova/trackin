@@ -23,11 +23,11 @@ def save_accepted_track(w):
     track_no = len(session.accepted)
     track = session.accepted[-1]
     append_to_session_file(os.path.join(w.state.output_folder, w.state.session_file),
-                           track_no, track, session.detections, session.extra_columns)
+                           track_no, track, session.detections)
     if w.state.max_prior_track_id is not None:
         append_to_combined_file(os.path.join(w.state.output_folder, w.state.combined_file),
                                 w.state.max_prior_track_id + track_no, track,
-                                session.detections, session.extra_columns, w.state.combined_extra_columns)
+                                session.detections, w.state.combined_extra_columns)
 
 def save_leftover_file(w):
     """Write the session's available detections to the leftover file
@@ -35,7 +35,7 @@ def save_leftover_file(w):
     session = w.state.session
     if w.state.leftover_file:
         write_leftover_file(os.path.join(w.state.output_folder, w.state.leftover_file),
-                            session.detections, session.extra_columns)
+                            session.detections)
 
 def use_proposed_track(w):
     """The track being edited becomes a copy of the session's newly

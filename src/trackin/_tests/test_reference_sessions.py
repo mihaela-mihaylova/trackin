@@ -45,7 +45,7 @@ def load(w, detections, folder, max_score=1600, score_func="squared"):
 
 def index_at(w, frame, y, x):
     """Which detection in `frame` is at (y, x)."""
-    return next(i for i, d in enumerate(w.state.session.detections[frame]) if (d.y, d.x) == (y, x))
+    return next(i for i, d in enumerate(w.state.session.detections.frame(frame)) if (d.y, d.x) == (y, x))
 
 
 def delete_with_d(w, frame):

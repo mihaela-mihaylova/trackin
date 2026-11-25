@@ -1,6 +1,6 @@
 import pytest
 
-from trackin.core.detection import Detection
+from trackin.core.detection import Detection, Detections
 from trackin._interaction import save_accepted_track
 from trackin._tests.stand_in_widget import stand_in_widget
 from trackin.core.tracking import generate_graph
@@ -21,12 +21,11 @@ def staged_widget(tmp_path):
     two-detection scenario for accept_track(), with its output files in
     tmp_path."""
     w = stand_in_widget()
-    w.state.session.detections = [[Detection(10, 20)], [Detection(30, 40)]]
+    w.state.session.detections = Detections([[Detection(10, 20)], [Detection(30, 40)]])
     w.state.session.proposal = [0, 0]  # accept the single detection in each frame
     w.state.output_folder = str(tmp_path)
     w.state.session_file = "session.csv"
     w.state.leftover_file = "updated.csv"
-    w.state.session.has_prior_tracks = False
     w.state.max_prior_track_id = None  # no prior track file loaded -> skip the combined file
     w.state.session.graph = generate_graph(
         w.state.session.detections, max_score=1600, score_func="squared", tracked=False
@@ -47,8 +46,8 @@ def test_accept_track_writes_session_file_and_marks_detections_consumed(
     assert session_lines[2] == "1,30,40,0,0,1"
 
     # both detections used: kept with their position, but no longer available
-    assert w.state.session.detections[0][0] == Detection(10, 20, active=False)
-    assert w.state.session.detections[1][0] == Detection(30, 40, active=False)
+    assert w.state.session.detections[(0, 0)] == Detection(10, 20, active=False)
+    assert w.state.session.detections[(1, 0)] == Detection(30, 40, active=False)
 
 
 def test_accept_track_does_not_duplicate_header_when_session_file_has_content(
@@ -204,15 +203,16 @@ def test_delete_segment_works_without_the_panel_counting(staged_widget):
     w.state.n_detections_shown = None  # the panel hasn't counted anything
 
     assert w.state.session.delete_segment(w.state.session.proposal, 1) == ["No detections left."]  # nothing left to propose
-    assert w.state.session.detections[0][0].active is False  # both detections deleted
-    assert w.state.session.detections[1][0].active is False
+    assert w.state.session.detections[(0, 0)].active is False  # both detections deleted
+    assert w.state.session.detections[(1, 0)].active is False
 
 
 def test_accept_track_keeps_the_accepted_tracks(tmp_path, staged_widget):
     """The session keeps each accepted track, in order; a track's number in
     the session file is its place in that list (1 for the first)."""
     w = staged_widget
-    w.state.session.detections = [[Detection(10, 20), Detection(50, 50)], [Detection(30, 40), Detection(60, 60)]]
+    w.state.session.detections = Detections([[Detection(10, 20), Detection(50, 50)],
+                                             [Detection(30, 40), Detection(60, 60)]])
     w.state.session.graph = generate_graph(
         w.state.session.detections, max_score=1600, score_func="squared", tracked=False
     )

@@ -36,9 +36,9 @@ def tracking_results(name):
     each detection when the whole movie is tracked."""
     detections_table, max_score, score_func = CASES[name]
     session = Session.from_dataframe(check_and_add_displ_cols(detections_table().copy()))
-    detections, tracked = session.detections, session.has_prior_tracks
+    detections, tracked = session.detections, session.detections.has_prior_tracks
     graph = generate_graph(detections, max_score, score_func, tracked)
-    first = [-1] * len(detections)
+    first = [-1] * detections.n_frames
     for node in generate_track(graph):
         if graph.nodes[node]["type"] == "D":
             first[graph.nodes[node]["time_point"]] = graph.nodes[node]["idx"]

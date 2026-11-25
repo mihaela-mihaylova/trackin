@@ -4,8 +4,8 @@ segment, delete or add a detection). Uses neither napari nor Qt."""
 
 import math
 
-from .detection import Detection
-from .io import NO_VALUE, TRACKING_COLUMNS
+from .detection import Detection, Detections
+from .io import NO_VALUE
 from .tracking import generate_graph, generate_track, remove_all_successors, add_node_with_dummy_edges
 
 
@@ -15,12 +15,9 @@ class Session:
     for the user (e.g. 'No detections left.'), which the plugin shows."""
 
     def __init__(self):
-        self.detections = []
-        # columns of the detections file that the tracking doesn't use (e.g.
-        # frame, label, area), in their original order; they are written back
-        # out after the standard columns in every output file
-        self.extra_columns = []
-        self.has_prior_tracks = False
+        # all detections, with the detections file's extra columns (written
+        # back out after the standard columns in every output file)
+        self.detections = Detections()
         self.graph = None
         # the proposed track: the detection's index in each frame, or -1
         self.proposal = []
@@ -34,35 +31,17 @@ class Session:
 
     @classmethod
     def from_dataframe(cls, df, n_frames=0):
-        """A session with the detections of a detections table: columns
-        tframe, y, x, displ_y and displ_x, optionally track_no (tracks from an
-        earlier run), and any extra columns, kept in each detection's `extra`.
-
-        Frames are indexed by their frame number (tframe), so a frame without
-        detections stays empty instead of shifting all later frames onto the
-        wrong images. There are at least n_frames frames (the number of
-        loaded images), so frames after the last detection exist too."""
+        """A session with the detections of a detections table, in at least
+        n_frames frames (see Detections.from_dataframe)."""
         session = cls()
-        session.has_prior_tracks = 'track_no' in df.columns
-        session.extra_columns = [c for c in df.columns if c not in TRACKING_COLUMNS]
-        num_frames = max(n_frames, int(df['tframe'].max()) + 1 if len(df) else 0)
-        session.detections = [[] for _ in range(num_frames)]
-        # Read column by column rather than row by row, so each column keeps its
-        # own type: a row mixes whole numbers with e.g. text or decimals in the
-        # extra columns, and would otherwise turn all of them into one type
-        columns = ['y', 'x', 'displ_y', 'displ_x'] + (['track_no'] if session.has_prior_tracks else [])
-        positions = zip(*(df[c].tolist() for c in columns))
-        extras = zip(*(df[c].tolist() for c in session.extra_columns)) if session.extra_columns else ([()] * len(df))
-        for t, position, extra in zip(df['tframe'].tolist(), positions, extras):
-            session.detections[int(t)].append(Detection(*position, extra=tuple(extra)))
+        session.detections = Detections.from_dataframe(df, n_frames)
         return session
 
     def path_to_proposal(self, trackp ):
         if trackp is None:
             self.proposal = None
         else:
-            data = self.detections
-            self.proposal = [-1] * len( data )
+            self.proposal = [-1] * self.detections.n_frames
             for n in trackp:
                 if self.graph.nodes[n]["type"]=="D":
                     self.proposal[self.graph.nodes[n]["time_point"]] = self.graph.nodes[n]["idx"]
@@ -72,7 +51,6 @@ class Session:
         """Propose the next track. Returns the messages for the user: a note
         when there is no track left."""
         # load up-to-date values of variables
-        data = self.detections
         graph = self.graph
         self.proposal = self.path_to_proposal( generate_track( graph ) )
         return ['No detections left.'] if self.proposal is None else []
@@ -90,7 +68,7 @@ class Session:
         for i, p in enumerate(track):
             if p >= 0:
                 # the points of the accepted track are no longer available
-                self.deactivate(i, p)
+                self.detections.deactivate((i, p))
                 # remove nodes from track
                 self.graph.remove_node(f'D_{i}_{p}')
                 # add node names to list
@@ -160,7 +138,7 @@ class Session:
         for i, p in enumerate(track[0:upto+1]):
             if p >= 0:
                 # the points of the deleted segment are no longer available
-                self.deactivate(i, p)
+                self.detections.deactivate((i, p))
                 # remove nodes from track
                 self.graph.remove_node(f'D_{i}_{p}')
                 # add node names to list
@@ -182,7 +160,7 @@ class Session:
         node_name = f'D_{t1}_{i1}'
 
         # Remove all edges coming out of the node, except for the one leading to an X-node
-        if t1 != len(self.detections)-1:
+        if t1 != self.detections.n_frames-1:
             remove_all_successors(self.graph, node_name, f'X_{t1+1}')
             print(f'Removed all edges from {node_name}, apart from X_{t1+1}.')
             # assign -1 to all consecutive positions in the track, because all further edges become irrelevant
@@ -196,11 +174,11 @@ class Session:
     def build_graph(self):
         # ensure new values are loaded (values not updated by default)
         data = self.detections
-        tracked = self.has_prior_tracks
+        tracked = self.detections.has_prior_tracks
         max_score = self.max_score
         score_func = self.score_func
 
-        print(f'has_prior_tracks: {self.has_prior_tracks}')
+        print(f'has_prior_tracks: {tracked}')
         # Generate the graph using the updated global variables
         self.graph = generate_graph(data, max_score, score_func, tracked)
 
@@ -216,23 +194,17 @@ class Session:
         """The number of detections and connections in the graph, as shown in
         the panel ("Detections: …", "Connections: …"). The graph's start, end
         and per-frame helper nodes, and their links, are not counted."""
-        n_frames = len(self.detections)
+        n_frames = self.detections.n_frames
         return {
             "detections": self.graph.number_of_nodes() - 2 - 2 * (n_frames - 1),
             "connections": self.graph.number_of_edges() - 2 * (n_frames - 1),
         }
 
 
-    def deactivate(self, frame, index):
-        """Mark detection `index` in `frame` as no longer available: deleted,
-        or used in an accepted track. Its position is kept."""
-        self.detections[frame][index] = self.detections[frame][index]._replace(active=False)
-
-
     def delete_detection(self, frame, index):
         """Delete detection `index` in `frame`: mark it as deleted in detections and
         remove it from the graph. Used by the D key and by right-click."""
-        self.deactivate(frame, index)
+        self.detections.deactivate((frame, index))
         self.graph.remove_node(f'D_{frame}_{index}')
 
 
@@ -241,14 +213,13 @@ class Session:
         graph. It gets NO_VALUE in the extra columns, as it didn't come from
         the detections file. Returns the new detection's index in the frame."""
         # numbered after all detections the frame has had, deleted ones
-        # included, as those stay in the list
-        index = len(self.detections[frame])
-        self.detections[frame].append(
-            Detection(y, x, extra=(NO_VALUE,) * len(self.extra_columns), added=True)
+        # included, as those keep their place
+        index = self.detections.add(
+            frame, Detection(y, x, extra=(NO_VALUE,) * len(self.detections.extra_columns), added=True)
         )
         add_node_with_dummy_edges(node=f'D_{frame}_{index}', time_point=frame, idx=index,
                                   y=y, x=x, displ_y=0, displ_x=0, G=self.graph,
-                                  highest_frame_id=len(self.detections)-1,
+                                  highest_frame_id=self.detections.n_frames-1,
                                   max_score=self.max_score)
         print(f'Added node D_{frame}_{index}.')
         return index

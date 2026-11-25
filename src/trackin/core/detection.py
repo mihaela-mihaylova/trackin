@@ -1,9 +1,13 @@
-"""One detection: a point in one frame that tracks are built from."""
+"""One detection, and all detections of a movie: the points that tracks are
+built from."""
 
-from typing import NamedTuple
+from dataclasses import dataclass
+
+from .io import TRACKING_COLUMNS
 
 
-class Detection(NamedTuple):
+@dataclass
+class Detection:
     """A detection in one frame, with named fields (d.y, d.x, ...)."""
     y: int
     x: int
@@ -16,7 +20,83 @@ class Detection(NamedTuple):
     # its position is kept
     active: bool = True
     # the detection's values in the extra columns of the detections file
-    # (e.g. label, area), in the order of the session's extra columns
+    # (e.g. label, area), in the order of Detections.extra_columns
     extra: tuple = ()
     # True for a detection added by hand rather than loaded from the file
     added: bool = False
+
+
+class Detections:
+    """All detections of a movie, frame by frame. A detection is identified
+    by its frame and its index in that frame, (t, i). A deleted detection
+    stays in its frame (inactive), so the indices never shift.
+
+    Also holds what the detections file says about them: whether it has
+    track numbers from an earlier run (has_prior_tracks), and its extra
+    columns, which the tracking doesn't use (e.g. label, area), in their
+    original order."""
+
+    def __init__(self, frames=(), has_prior_tracks=False, extra_columns=()):
+        """`frames`: the detections of each frame, as lists of Detection."""
+        self._frames = [list(frame) for frame in frames]
+        self.has_prior_tracks = has_prior_tracks
+        self.extra_columns = list(extra_columns)
+
+    @classmethod
+    def from_dataframe(cls, df, n_frames=0):
+        """The detections of a detections table: columns tframe, y, x,
+        displ_y and displ_x, optionally track_no (tracks from an earlier
+        run), and any extra columns, kept in each detection's `extra`.
+
+        Frames are indexed by their frame number (tframe), so a frame without
+        detections stays empty instead of shifting all later frames onto the
+        wrong images. There are at least n_frames frames (the number of
+        loaded images), so frames after the last detection exist too."""
+        has_prior_tracks = 'track_no' in df.columns
+        extra_columns = [c for c in df.columns if c not in TRACKING_COLUMNS]
+        num_frames = max(n_frames, int(df['tframe'].max()) + 1 if len(df) else 0)
+        frames = [[] for _ in range(num_frames)]
+        # Read column by column rather than row by row, so each column keeps its
+        # own type: a row mixes whole numbers with e.g. text or decimals in the
+        # extra columns, and would otherwise turn all of them into one type
+        columns = ['y', 'x', 'displ_y', 'displ_x'] + (['track_no'] if has_prior_tracks else [])
+        positions = zip(*(df[c].tolist() for c in columns))
+        extras = zip(*(df[c].tolist() for c in extra_columns)) if extra_columns else ([()] * len(df))
+        for t, position, extra in zip(df['tframe'].tolist(), positions, extras):
+            frames[int(t)].append(Detection(*position, extra=tuple(extra)))
+        return cls(frames, has_prior_tracks, extra_columns)
+
+    @property
+    def n_frames(self):
+        """The number of frames, empty ones included."""
+        return len(self._frames)
+
+    def frame(self, t):
+        """The detections of frame t, deleted ones included, in index order."""
+        return self._frames[t]
+
+    def __getitem__(self, det):
+        """The detection (t, i): detection i of frame t."""
+        t, i = det
+        return self._frames[t][i]
+
+    def is_active(self, det):
+        """Whether the detection (t, i) exists and is still available."""
+        t, i = det
+        return 0 <= t < len(self._frames) and 0 <= i < len(self._frames[t]) and self[det].active
+
+    @property
+    def n_active(self):
+        """The number of detections still available."""
+        return sum(d.active for frame in self._frames for d in frame)
+
+    def add(self, t, detection):
+        """Add `detection` to frame t, after all detections the frame has had
+        (deleted ones included). Returns its index in the frame."""
+        self._frames[t].append(detection)
+        return len(self._frames[t]) - 1
+
+    def deactivate(self, det):
+        """Mark the detection (t, i) as no longer available: deleted, or used
+        in an accepted track. Its position is kept."""
+        self[det].active = False
