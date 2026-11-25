@@ -4,6 +4,8 @@ import numpy as np
 import pandas as pd
 from datetime import datetime
 
+from .scoring import link_matrices
+
 # a basic score function to be used when generating edges
 def calculate_score(x1,y1,x2,y2,score):
     if score == 'linear':
@@ -17,9 +19,6 @@ def calculate_score(x1,y1,x2,y2,score):
     
 # this function generates a graph, where nodes correspond to detections in frames (time points)
 def generate_graph(points, max_score, score_func, tracked):
-    # assign value of coefficient in case of edges between tracked positions
-    if tracked:
-        coeff = 1/max_score
     # this is the number of frames (time points)
     t_max = len(points)
 
@@ -50,32 +49,14 @@ def generate_graph(points, max_score, score_func, tracked):
             # add nodes to list of nodes per frame, used for adding STXY-edges later
             nodes_per_frame[t].append(f"D_{t}_{i}")
 
-    # add D-D edges
+    # add D-D edges: the allowed links between consecutive frames (see
+    # scoring.link_matrices), row by row: detection 0 of frame t to the
+    # detections of frame t+1 in order, then detection 1, ... The order
+    # matters, as it decides which of two equally good tracks is proposed.
     for t in range(t_max-1):
-        for i in range(len(points[t])):
-            # add edges between D_t_i's and D_t+1_j's (detections in two consecutive frames)
-            for j in range(len(points[t+1])):
-                # calculate distance between nodes and only assign edge if score <= max_score
-                # coordinates of D_t_i
-                x1 = G.nodes[f"D_{t}_{i}"]['displ_x']+G.nodes[f"D_{t}_{i}"]['x']
-                y1 = G.nodes[f"D_{t}_{i}"]['displ_y']+G.nodes[f"D_{t}_{i}"]['y']
-
-                # coordinates of D_t+1_j
-                x2 = G.nodes[f"D_{t+1}_{j}"]['x']
-                y2 = G.nodes[f"D_{t+1}_{j}"]['y']
-
-                # calculate score, using the score function
-                score = calculate_score(x1, y1, x2, y2, score_func)
-                
-                # check if both nodes are in the graph
-                if f"D_{t}_{i}" in G.nodes() and f"D_{t+1}_{j}" in G.nodes():
-                    # if detections come from a tracked file and are part of the same track, multiply score by coeff
-                    if tracked and G.nodes[f"D_{t}_{i}"]['track_no'] == G.nodes[f"D_{t+1}_{j}"]['track_no'] and G.nodes[f"D_{t}_{i}"]['track_no'] is not None and G.nodes[f"D_{t+1}_{j}"]['track_no'] is not None:
-                        score = score*coeff
-                        G.add_edge(f"D_{t}_{i}", f"D_{t+1}_{j}", weight = score)
-                    else:
-                        if score <= max_score:
-                            G.add_edge(f"D_{t}_{i}", f"D_{t+1}_{j}", weight = score)
+        _, allowed, weight = link_matrices(points, t, max_score, score_func, tracked)
+        for i, j in zip(*np.nonzero(allowed)):
+            G.add_edge(f"D_{t}_{i}", f"D_{t+1}_{j}", weight=weight[i, j].item())
 
     G = add_stxy_nodes_and_edges(G, num_frames=len(points), max_score=max_score, nodes_per_frame=nodes_per_frame)
  

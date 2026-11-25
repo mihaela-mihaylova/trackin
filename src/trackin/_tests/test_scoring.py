@@ -1,0 +1,130 @@
+import math
+
+import numpy as np
+import pytest
+
+from trackin.core.detection import Detection
+from trackin.core.scoring import link_matrices
+from trackin.core.tracking import generate_graph
+
+
+def test_link_matrices_scores_each_pair_from_the_predicted_position():
+    """The cost of a link is the squared distance from where the detection in
+    frame t is predicted to be (position + displacement) to the detection in
+    frame t+1. Links up to max_score (1600, i.e. 40 px) are allowed, and
+    their weight is the cost."""
+    detections = [
+        # predicted at x = 100 + 13 = 113
+        [Detection(y=10, x=100, displ_y=0, displ_x=13)],
+        # 0, 37 and 47 px from the prediction
+        [Detection(y=10, x=113), Detection(y=10, x=150), Detection(y=10, x=160)],
+    ]
+    cost, allowed, weight = link_matrices(detections, 0, 1600, 'squared', False)
+    assert cost.tolist() == [[0, 37 * 37, 47 * 47]]
+    assert allowed.tolist() == [[True, True, False]]
+    assert weight.tolist() == [[0, 1369, 2209]]
+
+
+def test_link_matrices_uses_y_and_x_and_one_row_per_detection():
+    """Both coordinates count (3-4-5 triangle: dy = 30, dx = 40 gives 2500),
+    and each detection in frame t gets its own row."""
+    detections = [
+        [Detection(y=0, x=0), Detection(y=100, x=100, displ_y=-70, displ_x=-60)],
+        [Detection(y=30, x=40)],
+    ]
+    cost, allowed, _ = link_matrices(detections, 0, 1600, 'squared', False)
+    # row 0: predicted at (0, 0); row 1: predicted at (30, 40)
+    assert cost.tolist() == [[2500], [0]]
+    assert allowed.tolist() == [[False], [True]]
+
+
+def test_link_matrices_linear_score_is_the_distance():
+    """With score_func 'linear' the cost is the distance itself, compared
+    with max_score as a distance."""
+    detections = [[Detection(y=0, x=0)], [Detection(y=30, x=40), Detection(y=0, x=41)]]
+    cost, allowed, weight = link_matrices(detections, 0, 40, 'linear', False)
+    assert cost.tolist() == [[50.0, 41.0]]
+    assert allowed.tolist() == [[False, False]]
+    cost, allowed, weight = link_matrices(detections, 0, 50, 'linear', False)
+    assert allowed.tolist() == [[True, True]]
+    assert weight.tolist() == [[50.0, 41.0]]
+
+
+def test_link_matrices_always_links_the_same_earlier_track():
+    """In a file with tracks from an earlier run, two detections of the same
+    track are linked even when they are too far apart, with weight
+    cost / max_score; other links follow the normal rule."""
+    detections = [
+        [Detection(y=0, x=0, prior_track=1)],
+        # same track, 100 px away; other track, 10 px away; other track, 100 px away
+        [Detection(y=0, x=100, prior_track=1), Detection(y=0, x=10, prior_track=2),
+         Detection(y=0, x=-100, prior_track=2)],
+    ]
+    cost, allowed, weight = link_matrices(detections, 0, 1600, 'squared', True)
+    assert cost.tolist() == [[10000, 100, 10000]]
+    assert allowed.tolist() == [[True, True, False]]
+    assert weight.tolist() == [[10000 / 1600, 100, 10000]]
+
+
+def test_link_matrices_with_an_empty_frame_has_no_links():
+    """A frame without detections gives tables with no rows or no columns."""
+    detections = [[Detection(y=0, x=0), Detection(y=5, x=5)], [], [Detection(y=0, x=0)]]
+    for t, shape in [(0, (2, 0)), (1, (0, 1))]:
+        cost, allowed, weight = link_matrices(detections, t, 1600, 'squared', False)
+        assert cost.shape == allowed.shape == weight.shape == shape
+
+
+def links_one_pair_at_a_time(points, max_score, score_func, tracked):
+    """The links between consecutive frames as generate_graph made them
+    before link_matrices existed: one pair of detections at a time, in
+    order. Used to check that the graph is unchanged."""
+    links = []
+    for t in range(len(points) - 1):
+        for i, a in enumerate(points[t]):
+            for j, b in enumerate(points[t + 1]):
+                x1 = int(a.displ_x) + a.x
+                y1 = int(a.displ_y) + a.y
+                squared = (x1 - b.x) ** 2 + (y1 - b.y) ** 2
+                score = math.sqrt(squared) if score_func == 'linear' else squared
+                if tracked and a.prior_track == b.prior_track:
+                    links.append((f"D_{t}_{i}", f"D_{t+1}_{j}", score * (1 / max_score)))
+                elif score <= max_score:
+                    links.append((f"D_{t}_{i}", f"D_{t+1}_{j}", score))
+    return links
+
+
+def generated_movie(seed, tracked):
+    """30 frames of 0 to 15 detections at random positions (fixed seed), with
+    an empty frame, and two detections in frame 1 at the same distance from
+    detection 0 of frame 0 (a tie). With `tracked`, each detection gets one
+    of 5 earlier track numbers."""
+    rng = np.random.default_rng(seed)
+    points = []
+    for t in range(30):
+        n = 0 if t == 10 else int(rng.integers(0, 16))
+        points.append([
+            Detection(int(rng.integers(0, 300)), int(rng.integers(0, 300)),
+                      int(rng.integers(-5, 6)), int(rng.integers(-5, 6)),
+                      prior_track=int(rng.integers(1, 6)) if tracked else None)
+            for _ in range(n)
+        ])
+    points[0][0] = Detection(100, 100, 0, 0, prior_track=1 if tracked else None)
+    points[1][:2] = [Detection(100, 120, prior_track=2 if tracked else None),
+                     Detection(120, 100, prior_track=2 if tracked else None)]
+    return points
+
+
+@pytest.mark.parametrize("score_func, max_score", [('squared', 1600), ('linear', 40)])
+@pytest.mark.parametrize("tracked", [False, True])
+def test_generate_graph_makes_the_same_links_as_one_pair_at_a_time(score_func, max_score, tracked):
+    """generate_graph, which takes its links from link_matrices, makes the
+    same links between detections, with the same weights and in the same
+    order, as working through one pair of detections at a time. The order
+    matters: it decides which of two equally good tracks is proposed."""
+    points = generated_movie(seed=1, tracked=tracked)
+    G = generate_graph(points, max_score, score_func, tracked)
+    links = [(u, v, w) for u, v, w in G.edges(data='weight')
+             if G.nodes[u]['type'] == 'D' and G.nodes[v]['type'] == 'D']
+    assert links == links_one_pair_at_a_time(points, max_score, score_func, tracked)
+    # enough links for the comparison to mean something
+    assert len(links) > 50
