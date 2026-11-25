@@ -1,12 +1,13 @@
-"""The made-up movie the reference sessions are played on, and where their
-recorded results are kept. Shared by the plugin's and the core's reference
-tests."""
+"""The made-up movie and the real datasets the reference tests are played
+on, and where their recorded results are kept. Shared by the plugin's and
+the core's reference tests and the tracking results tests."""
 
 from pathlib import Path
 
 import pandas as pd
 
-REFERENCE_DIR = Path(__file__).parent / "data" / "reference"
+DATA_DIR = Path(__file__).parent / "data"
+REFERENCE_DIR = DATA_DIR / "reference"
 N_FRAMES = 6
 
 # A small made-up movie: three cells moving through 6 frames, with the
@@ -31,3 +32,16 @@ DETECTIONS = pd.DataFrame(
 TRACKED_DETECTIONS = DETECTIONS.assign(
     track_no=DETECTIONS["label"].map({"A": 1, "B": 2, "C": 3, "noise": 4})
 )
+
+
+def real_detections(file_name, tracked=False):
+    """A real dataset from data/ as a detections table: test.csv (columns
+    frame, cell, x, y, ...) or onechannel.csv.gz (columns cell, t, tframe,
+    x, y, ...). Neither has displacement columns, so displacements are 0,
+    and positions are cut to whole numbers, as when a detections file is
+    loaded. The "cell" column says which cell each detection belongs to;
+    with `tracked` it becomes track_no, as in an already-tracked file."""
+    df = pd.read_csv(DATA_DIR / file_name).rename(columns={"frame": "tframe"})
+    columns = ["tframe", "y", "x"] + (["cell"] if tracked else [])
+    df = df[columns].rename(columns={"cell": "track_no"}).astype(int)
+    return df.assign(displ_y=0, displ_x=0)
