@@ -1,6 +1,7 @@
 import pytest
 
 from trackin.core.detection import Detection, Detections
+from trackin.core.problem import TrackingProblem
 from trackin._interaction import save_accepted_track
 from trackin._tests.stand_in_widget import stand_in_widget
 from trackin.core.tracking import generate_graph
@@ -21,7 +22,7 @@ def staged_widget(tmp_path):
     two-detection scenario for accept_track(), with its output files in
     tmp_path."""
     w = stand_in_widget()
-    w.state.session.detections = Detections([[Detection(10, 20)], [Detection(30, 40)]])
+    w.state.session.problem = TrackingProblem(Detections([[Detection(10, 20)], [Detection(30, 40)]]))
     w.state.session.proposal = [0, 0]  # accept the single detection in each frame
     w.state.output_folder = str(tmp_path)
     w.state.session_file = "session.csv"
@@ -211,8 +212,8 @@ def test_accept_track_keeps_the_accepted_tracks(tmp_path, staged_widget):
     """The session keeps each accepted track, in order; a track's number in
     the session file is its place in that list (1 for the first)."""
     w = staged_widget
-    w.state.session.detections = Detections([[Detection(10, 20), Detection(50, 50)],
-                                             [Detection(30, 40), Detection(60, 60)]])
+    w.state.session.problem = TrackingProblem(Detections([[Detection(10, 20), Detection(50, 50)],
+                                                          [Detection(30, 40), Detection(60, 60)]]))
     w.state.session.graph = generate_graph(
         w.state.session.detections, max_score=1600, score_func="squared", tracked=False
     )

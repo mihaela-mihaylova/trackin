@@ -90,13 +90,18 @@ class Detections:
         """The number of detections still available."""
         return sum(d.active for frame in self._frames for d in frame)
 
-    def add(self, t, detection):
-        """Add `detection` to frame t, after all detections the frame has had
-        (deleted ones included). Returns its index in the frame."""
-        self._frames[t].append(detection)
-        return len(self._frames[t]) - 1
+    # Changing the detections: only through TrackingProblem (core/problem.py),
+    # which also keeps the user's edits up to date with them.
 
-    def deactivate(self, det):
+    def _append(self, t, detection):
+        """Add `detection` to frame t, after all detections the frame has had
+        (deleted ones included). Returns its (t, i)."""
+        self._frames[t].append(detection)
+        return (t, len(self._frames[t]) - 1)
+
+    def _deactivate(self, det):
         """Mark the detection (t, i) as no longer available: deleted, or used
         in an accepted track. Its position is kept."""
+        if not self.is_active(det):
+            raise ValueError(f"Detection {det} does not exist or was already removed")
         self[det].active = False

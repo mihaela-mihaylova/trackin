@@ -13,6 +13,7 @@ import trackin._navigation as _navigation
 import trackin.core.io as core_io
 import trackin._widget as widget
 from trackin.core.detection import Detection, Detections
+from trackin.core.problem import TrackingProblem
 from trackin.core.session import Session
 from trackin._loading import add_white_border
 from trackin.core.io import check_and_add_displ_cols, generate_upd_track_filename, write_leftover_file
@@ -258,7 +259,7 @@ def test_refresh_stats_shows_the_counts_only_when_there_is_a_graph(qapp):
     widget.TrackinWidget.refresh_stats(stand_in)
     assert stand_in.dets_label.isHidden() and stand_in.conns_label.isHidden()
 
-    stand_in.state.session.detections = Detections([[Detection(10, 10)], [Detection(12, 12)]])
+    stand_in.state.session.problem = TrackingProblem(Detections([[Detection(10, 10)], [Detection(12, 12)]]))
     stand_in.state.session.graph = generate_graph(
         stand_in.state.session.detections, max_score=1600, score_func="squared", tracked=False)
     counts = stand_in.state.session.stats()
@@ -281,7 +282,7 @@ def test_clear_detections_and_tracks_resets_plugin_state_and_ui():
 
     # Seed state as if a full session (images, detections, and a loaded
     # track file) had already happened for the *previous* dataset
-    w.state.session.detections = Detections([[Detection(1, 2, prior_track=7)]], has_prior_tracks=True)
+    w.state.session.problem = TrackingProblem(Detections([[Detection(1, 2, prior_track=7)]], has_prior_tracks=True))
     w.state.track = [0]
     w.state.max_prior_track_id = 7
     w.state.session.graph = object()  # value doesn't matter, only that it's reset to None
@@ -740,10 +741,10 @@ def test_accept_track_writes_extra_columns(tmp_path):
     detections' extra values into the leftover file. A value containing a
     comma is put in quotes."""
     w = stand_in_widget()
-    w.state.session.detections = Detections([
+    w.state.session.problem = TrackingProblem(Detections([
         [Detection(10, 10, extra=(7, "cell_A")), Detection(50, 50, extra=(8, "x, y"))],
         [Detection(12, 12, extra=(9, float("nan")))],
-    ], extra_columns=["label", "note"])
+    ], extra_columns=["label", "note"]))
     w.state.track = [0, 0]  # first detection of frame 0, then of frame 1
     w.state.max_prior_track_id = None
     w.state.output_folder = str(tmp_path)
@@ -772,8 +773,8 @@ def test_add_detection_gets_no_value_in_extra_columns(tmp_path):
     file, so it gets -1 (NO_VALUE) in every extra column, in memory and in
     the leftover file."""
     w = stand_in_widget()
-    w.state.session.detections = Detections([[Detection(10, 10, extra=(7,))], [Detection(20, 20, extra=(8,))]],
-                                            extra_columns=["label"])
+    w.state.session.problem = TrackingProblem(Detections(
+        [[Detection(10, 10, extra=(7,))], [Detection(20, 20, extra=(8,))]], extra_columns=["label"]))
     w.state.track = [0, 0]
     w.state.current_frame = 0
     w.state.output_folder = str(tmp_path)
@@ -907,9 +908,9 @@ def test_accept_track_writes_combined_file_in_its_column_order(tmp_path):
         "0,5,5,0,0,3,4,good,-1\n"
     )
     w = stand_in_widget()
-    w.state.session.detections = Detections(
+    w.state.session.problem = TrackingProblem(Detections(
         [[Detection(10, 10, extra=(7, "cell_A"))], [Detection(12, 12, extra=(8, "cell_A"))]],
-        extra_columns=["label", "note"])
+        extra_columns=["label", "note"]))
     w.state.combined_extra_columns = ["label", "quality", "note"]
     w.state.track = [0, 0]
     w.state.max_prior_track_id = 3

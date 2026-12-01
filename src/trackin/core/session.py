@@ -1,11 +1,12 @@
-"""A tracking session: the detections of one dataset, the graph built from
-them, and the actions that edit it (accept a track, save or delete a
-segment, delete or add a detection). Uses neither napari nor Qt."""
+"""A tracking session: the tracking problem of one dataset (its detections
+and the user's edits), the graph built from it, and the actions that edit
+them (accept a track, save or delete a segment, delete or add a detection).
+Uses neither napari nor Qt."""
 
 import math
 
-from .detection import Detection, Detections
-from .io import NO_VALUE
+from .detection import Detections
+from .problem import TrackingProblem
 from .tracking import generate_graph, generate_track, remove_all_successors, add_node_with_dummy_edges
 
 
@@ -15,9 +16,10 @@ class Session:
     for the user (e.g. 'No detections left.'), which the plugin shows."""
 
     def __init__(self):
-        # all detections, with the detections file's extra columns (written
-        # back out after the standard columns in every output file)
-        self.detections = Detections()
+        # the detections, with the detections file's extra columns (written
+        # back out after the standard columns in every output file), and the
+        # links fixed with W and tracks ended with X
+        self.problem = TrackingProblem(Detections())
         self.graph = None
         # the proposed track: the detection's index in each frame, or -1
         self.proposal = []
@@ -34,8 +36,13 @@ class Session:
         """A session with the detections of a detections table, in at least
         n_frames frames (see Detections.from_dataframe)."""
         session = cls()
-        session.detections = Detections.from_dataframe(df, n_frames)
+        session.problem = TrackingProblem(Detections.from_dataframe(df, n_frames))
         return session
+
+    @property
+    def detections(self):
+        """All detections of the session (those of its problem)."""
+        return self.problem.detections
 
     def path_to_proposal(self, trackp ):
         if trackp is None:
@@ -64,15 +71,11 @@ class Session:
         if not track:
             return ['No detections left.']
         self.accepted.append(list(track))
-        track_with_nodes = []
-        for i, p in enumerate(track):
-            if p >= 0:
-                # the points of the accepted track are no longer available
-                self.detections.deactivate((i, p))
-                # remove nodes from track
-                self.graph.remove_node(f'D_{i}_{p}')
-                # add node names to list
-                track_with_nodes.append(f'D_{i}_{p}')
+        dets = [(i, p) for i, p in enumerate(track) if p >= 0]
+        # the points of the accepted track are no longer available
+        self.problem.remove_detections(dets)
+        for i, p in dets:
+            self.graph.remove_node(f'D_{i}_{p}')
 
         return ['Accepted track.'] + self.propose_next()
 
@@ -86,46 +89,29 @@ class Session:
         # crashes on self.graph being None.
         if not track:
             return ['No detections left.']
-        s = track[0:upto+1]
-        if len(s) > 1:
-            for i in range(len(s) - 1):
-                if s[i] == -1 or s[i + 1] == -1:
-                    continue
-
-                # Define node names based on current segment positions
-                n1 = f"D_{i}_{s[i]}"
-                n2 = f"D_{i + 1}_{s[i + 1]}"
-
-                # Only remove D-D edges, not D-X edges
-                nb = [(n1, ss) for ss in self.graph.successors(n1) if (self.graph.nodes[ss]["type"] in ["D"])]
-                self.graph.remove_edges_from(nb)
-                self.graph.add_edge(n1, n2, weight=0)
-
-                print(f'Removing edges: {nb}.')
-                print(f"Successor nodes of {n1}: {list(self.graph.successors(n1))}")
-
+        self.save_segment_without_update(track, upto)
         return self.propose_next()
 
 
     def save_segment_without_update(self, track, upto):
         """Like save_segment, but without proposing a new track."""
         s = track[0:upto+1]
-        if len(s) > 1:
-            for i in range(len(s) - 1):
-                if s[i] == -1 or s[i + 1] == -1:
-                    continue
+        # the links between the segment's detections in consecutive frames
+        links = [((i, s[i]), (i + 1, s[i + 1])) for i in range(len(s) - 1)
+                 if s[i] != -1 and s[i + 1] != -1]
+        self.problem.fix_links(links)
+        for (t, i), (_, j) in links:
+            # Define node names based on current segment positions
+            n1 = f"D_{t}_{i}"
+            n2 = f"D_{t + 1}_{j}"
 
-                # Define node names based on current segment positions
-                n1 = f"D_{i}_{s[i]}"
-                n2 = f"D_{i + 1}_{s[i + 1]}"
+            # Only remove D-D edges, not D-X edges
+            nb = [(n1, ss) for ss in self.graph.successors(n1) if (self.graph.nodes[ss]["type"] in ["D"])]
+            self.graph.remove_edges_from(nb)
+            self.graph.add_edge(n1, n2, weight=0)
 
-                # Only remove D-D edges, not D-X edges
-                nb = [(n1, ss) for ss in self.graph.successors(n1) if (self.graph.nodes[ss]["type"] in ["D"])]
-                self.graph.remove_edges_from(nb)
-                self.graph.add_edge(n1, n2, weight=0)
-
-                print(f'Removing edges: {nb}.')
-                print(f"Successor nodes of {n1}: {list(self.graph.successors(n1))}")
+            print(f'Removing edges: {nb}.')
+            print(f"Successor nodes of {n1}: {list(self.graph.successors(n1))}")
 
 
     def delete_segment(self, track, upto):
@@ -135,14 +121,12 @@ class Session:
         # loaded. There is nothing to delete then.
         if not track:
             return ['No detections left.']
-        for i, p in enumerate(track[0:upto+1]):
-            if p >= 0:
-                # the points of the deleted segment are no longer available
-                self.detections.deactivate((i, p))
-                # remove nodes from track
-                self.graph.remove_node(f'D_{i}_{p}')
-                # add node names to list
-                segment_to_delete.append(f'D_{i}_{p}')
+        dets = [(i, p) for i, p in enumerate(track[0:upto+1]) if p >= 0]
+        # the points of the deleted segment are no longer available
+        self.problem.remove_detections(dets)
+        for i, p in dets:
+            self.graph.remove_node(f'D_{i}_{p}')
+            segment_to_delete.append(f'D_{i}_{p}')
         print(f'Deleted segment: {segment_to_delete}')
 
         return self.propose_next()
@@ -161,6 +145,7 @@ class Session:
 
         # Remove all edges coming out of the node, except for the one leading to an X-node
         if t1 != self.detections.n_frames-1:
+            self.problem.forbid_outgoing((t1, i1))
             remove_all_successors(self.graph, node_name, f'X_{t1+1}')
             print(f'Removed all edges from {node_name}, apart from X_{t1+1}.')
             # assign -1 to all consecutive positions in the track, because all further edges become irrelevant
@@ -204,7 +189,7 @@ class Session:
     def delete_detection(self, frame, index):
         """Delete detection `index` in `frame`: mark it as deleted in detections and
         remove it from the graph. Used by the D key and by right-click."""
-        self.detections.deactivate((frame, index))
+        self.problem.remove_detections([(frame, index)])
         self.graph.remove_node(f'D_{frame}_{index}')
 
 
@@ -214,9 +199,7 @@ class Session:
         the detections file. Returns the new detection's index in the frame."""
         # numbered after all detections the frame has had, deleted ones
         # included, as those keep their place
-        index = self.detections.add(
-            frame, Detection(y, x, extra=(NO_VALUE,) * len(self.detections.extra_columns), added=True)
-        )
+        _, index = self.problem.add_detection(frame, y, x)
         add_node_with_dummy_edges(node=f'D_{frame}_{index}', time_point=frame, idx=index,
                                   y=y, x=x, displ_y=0, displ_x=0, G=self.graph,
                                   highest_frame_id=self.detections.n_frames-1,

@@ -1,4 +1,5 @@
 import pandas as pd
+import pytest
 
 from trackin.core.detection import Detection, Detections
 
@@ -23,7 +24,7 @@ def test_deactivate_keeps_the_detection_in_its_place():
     its place in the frame, so the indices of the others don't shift; it is
     no longer active and no longer counted as available."""
     detections = two_frames()
-    detections.deactivate((0, 0))
+    detections._deactivate((0, 0))
     assert detections[(0, 0)] == Detection(10, 20, active=False)
     assert detections[(0, 1)] == Detection(30, 40)
     assert detections.is_active((0, 0)) is False
@@ -31,14 +32,25 @@ def test_deactivate_keeps_the_detection_in_its_place():
     assert detections.n_active == 2
 
 
-def test_add_puts_the_detection_after_all_the_frame_has_had():
+def test_append_puts_the_detection_after_all_the_frame_has_had():
     """An added detection gets the next index in its frame, after the
-    deleted ones too, and add returns that index."""
+    deleted ones too, and _append returns its (t, i)."""
     detections = two_frames()
-    detections.deactivate((0, 1))
-    assert detections.add(0, Detection(70, 80, added=True)) == 2
+    detections._deactivate((0, 1))
+    assert detections._append(0, Detection(70, 80, added=True)) == (0, 2)
     assert detections[(0, 2)] == Detection(70, 80, added=True)
     assert detections.n_active == 3
+
+
+def test_deactivate_refuses_a_detection_that_is_already_removed():
+    """Deactivating a detection that was already removed, or doesn't
+    exist, is an error rather than going unnoticed."""
+    detections = two_frames()
+    detections._deactivate((0, 0))
+    with pytest.raises(ValueError):
+        detections._deactivate((0, 0))
+    with pytest.raises(ValueError):
+        detections._deactivate((5, 0))
 
 
 def test_is_active_is_false_for_a_detection_that_does_not_exist():
