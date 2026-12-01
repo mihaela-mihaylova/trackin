@@ -19,7 +19,6 @@ from trackin._loading import add_white_border
 from trackin.core.io import check_and_add_displ_cols, generate_upd_track_filename, write_leftover_file
 from trackin.plugin_state import PluginState
 from trackin._viewer_setup import initialize_viewer
-from trackin.core.tracking import generate_graph
 from trackin._tests.stand_in_widget import stand_in_widget
 
 
@@ -249,9 +248,9 @@ class _FakeViewer:
         self.layers = {}
 
 
-def test_refresh_stats_shows_the_counts_only_when_there_is_a_graph(qapp):
-    """The widget's Detections and Connections counts are hidden while
-    there is no graph, and show the session's numbers once there is one."""
+def test_refresh_stats_shows_the_counts_only_when_detections_are_loaded(qapp):
+    """The widget's Detections and Connections counts are hidden while no
+    detections are loaded, and show the session's numbers once they are."""
     parent = widget.QWidget()  # never shown, so the labels open no window
     stand_in = SimpleNamespace(state=PluginState(),
                                dets_label=widget.QLabel(parent), conns_label=widget.QLabel(parent))
@@ -259,9 +258,7 @@ def test_refresh_stats_shows_the_counts_only_when_there_is_a_graph(qapp):
     widget.TrackinWidget.refresh_stats(stand_in)
     assert stand_in.dets_label.isHidden() and stand_in.conns_label.isHidden()
 
-    stand_in.state.session.problem = TrackingProblem(Detections([[Detection(10, 10)], [Detection(12, 12)]]))
-    stand_in.state.session.graph = generate_graph(
-        stand_in.state.session.detections, max_score=1600, score_func="squared", tracked=False)
+    stand_in.state.session = Session(TrackingProblem(Detections([[Detection(10, 10)], [Detection(12, 12)]])))
     counts = stand_in.state.session.stats()
 
     widget.TrackinWidget.refresh_stats(stand_in)
@@ -282,10 +279,10 @@ def test_clear_detections_and_tracks_resets_plugin_state_and_ui():
 
     # Seed state as if a full session (images, detections, and a loaded
     # track file) had already happened for the *previous* dataset
-    w.state.session.problem = TrackingProblem(Detections([[Detection(1, 2, prior_track=7)]], has_prior_tracks=True))
+    w.state.session = Session(TrackingProblem(Detections([[Detection(1, 2, prior_track=7)]], has_prior_tracks=True)))
+    w.state.session.tracker.build_graph()
     w.state.track = [0]
     w.state.max_prior_track_id = 7
-    w.state.session.graph = object()  # value doesn't matter, only that it's reset to None
     w.state.session.accepted = [[0], [0], [0]]  # three tracks accepted before
     w.state.session_file = "track_session_old_20250101_000000.csv"
     w.state.leftover_file = "upd_old_20250101_000000.csv"
@@ -301,7 +298,7 @@ def test_clear_detections_and_tracks_resets_plugin_state_and_ui():
     assert w.state.track == []
     assert w.state.session.detections.has_prior_tracks is False
     assert w.state.max_prior_track_id is None
-    assert w.state.session.graph is None
+    assert w.state.session.tracker.graph is None  # a fresh session
     assert w.state.session.accepted == []
     assert w.state.session_file == ''
     assert w.state.leftover_file == ''
@@ -741,17 +738,16 @@ def test_accept_track_writes_extra_columns(tmp_path):
     detections' extra values into the leftover file. A value containing a
     comma is put in quotes."""
     w = stand_in_widget()
-    w.state.session.problem = TrackingProblem(Detections([
+    w.state.session = Session(TrackingProblem(Detections([
         [Detection(10, 10, extra=(7, "cell_A")), Detection(50, 50, extra=(8, "x, y"))],
         [Detection(12, 12, extra=(9, float("nan")))],
-    ], extra_columns=["label", "note"]))
+    ], extra_columns=["label", "note"])))
+    w.state.session.tracker.build_graph()
     w.state.track = [0, 0]  # first detection of frame 0, then of frame 1
     w.state.max_prior_track_id = None
     w.state.output_folder = str(tmp_path)
     w.state.session_file = "session.csv"
     w.state.leftover_file = "leftover.csv"
-    w.state.session.graph = generate_graph(
-        w.state.session.detections, max_score=1600, score_func="squared", tracked=False)
 
     w.state.session.accept_track(w.state.track)
     _interaction.save_accepted_track(w)
@@ -773,14 +769,13 @@ def test_add_detection_gets_no_value_in_extra_columns(tmp_path):
     file, so it gets -1 (NO_VALUE) in every extra column, in memory and in
     the leftover file."""
     w = stand_in_widget()
-    w.state.session.problem = TrackingProblem(Detections(
-        [[Detection(10, 10, extra=(7,))], [Detection(20, 20, extra=(8,))]], extra_columns=["label"]))
+    w.state.session = Session(TrackingProblem(Detections(
+        [[Detection(10, 10, extra=(7,))], [Detection(20, 20, extra=(8,))]], extra_columns=["label"])))
+    w.state.session.tracker.build_graph()
     w.state.track = [0, 0]
     w.state.current_frame = 0
     w.state.output_folder = str(tmp_path)
     w.state.leftover_file = "leftover.csv"
-    w.state.session.graph = generate_graph(
-        w.state.session.detections, max_score=1600, score_func="squared", tracked=False)
     w.state.images = [np.zeros((50, 50)), np.zeros((50, 50))]
     w.state.new_point_added = False
 
@@ -908,9 +903,10 @@ def test_accept_track_writes_combined_file_in_its_column_order(tmp_path):
         "0,5,5,0,0,3,4,good,-1\n"
     )
     w = stand_in_widget()
-    w.state.session.problem = TrackingProblem(Detections(
+    w.state.session = Session(TrackingProblem(Detections(
         [[Detection(10, 10, extra=(7, "cell_A"))], [Detection(12, 12, extra=(8, "cell_A"))]],
-        extra_columns=["label", "note"]))
+        extra_columns=["label", "note"])))
+    w.state.session.tracker.build_graph()
     w.state.combined_extra_columns = ["label", "quality", "note"]
     w.state.track = [0, 0]
     w.state.max_prior_track_id = 3
@@ -918,8 +914,6 @@ def test_accept_track_writes_combined_file_in_its_column_order(tmp_path):
     w.state.session_file = "session.csv"
     w.state.leftover_file = "leftover.csv"
     w.state.combined_file = "combined.csv"
-    w.state.session.graph = generate_graph(
-        w.state.session.detections, max_score=1600, score_func="squared", tracked=False)
 
     w.state.session.accept_track(w.state.track)
     _interaction.save_accepted_track(w)

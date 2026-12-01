@@ -33,8 +33,8 @@ def load(w, detections, folder, max_score=1600, score_func="squared"):
     detections.to_csv(csv_path, index=False)
     df = check_and_add_displ_cols(read_detections_csv(csv_path))
     w.state.session = Session.from_dataframe(df, n_frames=N_FRAMES)
-    w.state.session.max_score = max_score
-    w.state.session.score_func = score_func
+    w.state.session.tracker.max_score = max_score
+    w.state.session.tracker.score_func = score_func
     w.state.output_folder = str(folder)
     w.state.session_file = "session.csv"
     w.state.leftover_file = "leftover.csv"

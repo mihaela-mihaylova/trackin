@@ -22,8 +22,8 @@ def load(detections, folder, max_score=1600, score_func="squared"):
     detections.to_csv(csv_path, index=False)
     session = Session.from_dataframe(
         check_and_add_displ_cols(read_detections_csv(csv_path)), n_frames=N_FRAMES)
-    session.max_score = max_score
-    session.score_func = score_func
+    session.tracker.max_score = max_score
+    session.tracker.score_func = score_func
     session.propose()
     return session
 

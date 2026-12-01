@@ -12,7 +12,9 @@ import json
 import pytest
 
 from trackin._tests.reference_data import DETECTIONS, REFERENCE_DIR, TRACKED_DETECTIONS, real_detections
+from trackin.core.detection import Detections
 from trackin.core.io import check_and_add_displ_cols
+from trackin.core.problem import TrackingProblem
 from trackin.core.session import Session
 from trackin.core.tracking import generate_graph, generate_track, generate_tracks
 
@@ -56,6 +58,21 @@ def test_tracking_gives_the_recorded_results(name):
     all tracks of the whole movie are exactly as recorded."""
     recorded = json.loads((REFERENCE_DIR / f"tracking_results_{name}.json").read_text())
     assert tracking_results(name) == recorded
+
+
+def test_session_tracks_with_the_tracker_settings():
+    """The tracker's max_score is what the session tracks with: on test.csv,
+    900 (30 px) proposes a different first track than the default 1600
+    (40 px), the same one as building the graph with 900 directly."""
+    def first_proposal(max_score):
+        session = Session(TrackingProblem(Detections.from_dataframe(real_detections("test.csv"))))
+        session.tracker.max_score = max_score
+        session.propose()
+        return session.proposal
+
+    recorded = json.loads((REFERENCE_DIR / "tracking_results_test_csv.json").read_text())
+    assert first_proposal(900) == recorded["first_proposal"]
+    assert first_proposal(1600) != recorded["first_proposal"]
 
 
 def record():

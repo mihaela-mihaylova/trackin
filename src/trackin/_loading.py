@@ -154,8 +154,7 @@ def open_detections(w, csv_path):
     with open(os.path.join(w.state.output_folder, w.state.session_file), "w") as f:
         f.write("")
     # Build the graph and propose the first track
-    if w.state.session.graph is None:
-        show_info("Building graph...")
+    show_info("Building graph...")
     show_messages(w.state.session.propose())
     use_proposed_track(w)
 

@@ -116,17 +116,17 @@ class TrackinWidget(QWidget):
 
     def refresh_stats(self):
         """Show the current number of detections and connections, or hide
-        the counts when there is no graph."""
+        the counts when no detections file is loaded."""
         state = self.state
-        has_graph = state.session.graph is not None
-        if has_graph:
+        loaded = state.csv_loaded
+        if loaded:
             counts = state.session.stats()
             state.n_detections_shown = counts["detections"]
             state.n_connections_shown = counts["connections"]
             self.dets_label.setText(f"Detections: {state.n_detections_shown}")
             self.conns_label.setText(f"Connections: {state.n_connections_shown}")
-        self.dets_label.setVisible(has_graph)
-        self.conns_label.setVisible(has_graph)
+        self.dets_label.setVisible(loaded)
+        self.conns_label.setVisible(loaded)
 
     def update_file_paths_display(self):
         """Show the output files' paths once a detections file is loaded,
