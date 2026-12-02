@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from trackin.core.detection import Detection, Detections
+from trackin.core.problem import TrackingProblem
 from trackin.core.scoring import link_matrices
 from trackin.core.tracking import generate_graph
 
@@ -19,7 +20,7 @@ def test_link_matrices_scores_each_pair_from_the_predicted_position():
         # 0, 37 and 47 px from the prediction
         [Detection(y=10, x=113), Detection(y=10, x=150), Detection(y=10, x=160)],
     ]
-    cost, allowed, weight = link_matrices(Detections(detections),0, 1600, 'squared', False)
+    cost, allowed, weight = link_matrices(TrackingProblem(Detections(detections)), 0, 1600, 'squared')
     assert cost.tolist() == [[0, 37 * 37, 47 * 47]]
     assert allowed.tolist() == [[True, True, False]]
     assert weight.tolist() == [[0, 1369, 2209]]
@@ -32,7 +33,7 @@ def test_link_matrices_uses_y_and_x_and_one_row_per_detection():
         [Detection(y=0, x=0), Detection(y=100, x=100, displ_y=-70, displ_x=-60)],
         [Detection(y=30, x=40)],
     ]
-    cost, allowed, _ = link_matrices(Detections(detections),0, 1600, 'squared', False)
+    cost, allowed, _ = link_matrices(TrackingProblem(Detections(detections)), 0, 1600, 'squared')
     # row 0: predicted at (0, 0); row 1: predicted at (30, 40)
     assert cost.tolist() == [[2500], [0]]
     assert allowed.tolist() == [[False], [True]]
@@ -42,10 +43,10 @@ def test_link_matrices_linear_score_is_the_distance():
     """With score_func 'linear' the cost is the distance itself, compared
     with max_score as a distance."""
     detections = [[Detection(y=0, x=0)], [Detection(y=30, x=40), Detection(y=0, x=41)]]
-    cost, allowed, weight = link_matrices(Detections(detections),0, 40, 'linear', False)
+    cost, allowed, weight = link_matrices(TrackingProblem(Detections(detections)), 0, 40, 'linear')
     assert cost.tolist() == [[50.0, 41.0]]
     assert allowed.tolist() == [[False, False]]
-    cost, allowed, weight = link_matrices(Detections(detections),0, 50, 'linear', False)
+    cost, allowed, weight = link_matrices(TrackingProblem(Detections(detections)), 0, 50, 'linear')
     assert allowed.tolist() == [[True, True]]
     assert weight.tolist() == [[50.0, 41.0]]
 
@@ -60,7 +61,7 @@ def test_link_matrices_always_links_the_same_earlier_track():
         [Detection(y=0, x=100, prior_track=1), Detection(y=0, x=10, prior_track=2),
          Detection(y=0, x=-100, prior_track=2)],
     ]
-    cost, allowed, weight = link_matrices(Detections(detections),0, 1600, 'squared', True)
+    cost, allowed, weight = link_matrices(TrackingProblem(Detections(detections, has_prior_tracks=True)), 0, 1600, 'squared')
     assert cost.tolist() == [[10000, 100, 10000]]
     assert allowed.tolist() == [[True, True, False]]
     assert weight.tolist() == [[10000 / 1600, 100, 10000]]
@@ -70,8 +71,39 @@ def test_link_matrices_with_an_empty_frame_has_no_links():
     """A frame without detections gives tables with no rows or no columns."""
     detections = [[Detection(y=0, x=0), Detection(y=5, x=5)], [], [Detection(y=0, x=0)]]
     for t, shape in [(0, (2, 0)), (1, (0, 1))]:
-        cost, allowed, weight = link_matrices(Detections(detections),t, 1600, 'squared', False)
+        cost, allowed, weight = link_matrices(TrackingProblem(Detections(detections)), t, 1600, 'squared')
         assert cost.shape == allowed.shape == weight.shape == shape
+
+
+def test_link_matrices_follow_the_users_edits():
+    """A deleted detection has no links, nor has one added by hand; a link
+    fixed with W is the only one out of its source, at weight 0, even when
+    it is too far; a detection where the track was ended with X has none."""
+    frame = [Detection(0, 0), Detection(0, 50), Detection(0, 100), Detection(0, 150)]
+    problem = TrackingProblem(Detections([list(frame), [Detection(d.y, d.x) for d in frame]]))
+    problem.remove_detections([(0, 0)])           # D
+    problem.fix_links([((0, 1), (1, 2))])         # W, to a detection 50 px away
+    problem.forbid_outgoing((0, 2))               # X
+    problem.add_detection(0, 0, 150)              # Shift-click, in frame 0 ...
+    problem.add_detection(1, 0, 150)              # ... and in frame 1
+    _, allowed, weight = link_matrices(problem, 0, 1600, 'squared')
+    assert allowed.tolist() == [
+        [False, False, False, False, False],      # deleted
+        [False, False, True, False, False],       # only the W link
+        [False, False, False, False, False],      # X
+        [False, False, False, True, False],       # normal: in line, not to the added one
+        [False, False, False, False, False],      # added by hand
+    ]
+    assert weight[1, 2] == 0
+
+
+def test_link_matrices_drop_a_fixed_link_whose_target_was_deleted():
+    """A detection fixed with W to one that was deleted since has no links."""
+    problem = TrackingProblem(Detections([[Detection(0, 0)], [Detection(0, 0), Detection(0, 10)]]))
+    problem.fix_links([((0, 0), (1, 0))])
+    problem.remove_detections([(1, 0)])
+    _, allowed, _ = link_matrices(problem, 0, 1600, 'squared')
+    assert allowed.tolist() == [[False, False]]
 
 
 def links_one_pair_at_a_time(points, max_score, score_func, tracked):
@@ -122,7 +154,7 @@ def test_generate_graph_makes_the_same_links_as_one_pair_at_a_time(score_func, m
     order, as working through one pair of detections at a time. The order
     matters: it decides which of two equally good tracks is proposed."""
     points = generated_movie(seed=1, tracked=tracked)
-    G = generate_graph(Detections(points), max_score, score_func, tracked)
+    G = generate_graph(TrackingProblem(Detections(points, has_prior_tracks=tracked)), max_score, score_func)
     links = [(u, v, w) for u, v, w in G.edges(data='weight')
              if G.nodes[u]['type'] == 'D' and G.nodes[v]['type'] == 'D']
     assert links == links_one_pair_at_a_time(points, max_score, score_func, tracked)

@@ -17,8 +17,10 @@ def calculate_score(x1,y1,x2,y2,score):
     else:
         return None  
     
-# this function generates a graph, where nodes correspond to detections in frames (time points)
-def generate_graph(points, max_score, score_func, tracked):
+# this function generates a graph of a tracking problem, where nodes correspond to the
+# available detections in frames (time points) and links follow the user's edits
+def generate_graph(problem, max_score, score_func):
+    points = problem.detections
     # this is the number of frames (time points)
     t_max = points.n_frames
 
@@ -41,11 +43,11 @@ def generate_graph(points, max_score, score_func, tracked):
     for t in range(t_max):
         # add the detection nodes contained in frame t
         for i, pti in enumerate(points.frame(t)):
-            if not tracked:
-                G.add_node(f"D_{t}_{i}", time_point = t, idx = i, y=pti.y, x=pti.x, displ_y=int(pti.displ_y), displ_x=int(pti.displ_x), type = 'D')
-            else:
-                G.add_node(f"D_{t}_{i}", time_point = t, idx = i, y=pti.y, x=pti.x, displ_y=int(pti.displ_y), displ_x=int(pti.displ_x), track_no = int(pti.prior_track), type = 'D')
-            
+            # a deleted detection (or one used in an accepted track) is not in the graph
+            if not pti.active:
+                continue
+            G.add_node(f"D_{t}_{i}", time_point=t, idx=i, y=pti.y, x=pti.x, type='D')
+
             # add nodes to list of nodes per frame, used for adding STXY-edges later
             nodes_per_frame[t].append(f"D_{t}_{i}")
 
@@ -54,7 +56,7 @@ def generate_graph(points, max_score, score_func, tracked):
     # detections of frame t+1 in order, then detection 1, ... The order
     # matters, as it decides which of two equally good tracks is proposed.
     for t in range(t_max-1):
-        _, allowed, weight = link_matrices(points, t, max_score, score_func, tracked)
+        _, allowed, weight = link_matrices(problem, t, max_score, score_func)
         for i, j in zip(*np.nonzero(allowed)):
             G.add_edge(f"D_{t}_{i}", f"D_{t+1}_{j}", weight=weight[i, j].item())
 

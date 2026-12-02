@@ -23,12 +23,11 @@ class ViterbiTracker:
         problem.subscribe(self.on_event)
 
     def build_graph(self):
-        """Build the graph of the problem's detections, with links whose
-        score is at most max_score."""
-        detections = self.problem.detections
-        print(f'has_prior_tracks: {detections.has_prior_tracks}')
-        self.graph = generate_graph(detections, self.max_score, self.score_func,
-                                    detections.has_prior_tracks)
+        """Build the graph of the problem: its available detections, with
+        links whose score is at most max_score and the user's edits (links
+        fixed with W, tracks ended with X)."""
+        print(f'has_prior_tracks: {self.problem.detections.has_prior_tracks}')
+        self.graph = generate_graph(self.problem, self.max_score, self.score_func)
 
     def on_event(self, message):
         """Update the graph after a change to the problem. Before the graph

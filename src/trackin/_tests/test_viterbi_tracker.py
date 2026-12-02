@@ -1,6 +1,13 @@
+import random
+
+import pytest
+
+import trackin._tests.test_core_reference_sessions as sessions
 from trackin.core.detection import Detection, Detections
 from trackin.core.problem import TrackingProblem
+from trackin.core.session import Session
 from trackin.core.trackers.viterbi import ViterbiTracker
+from trackin.core.tracking import generate_graph
 
 
 def make_tracker():
@@ -65,3 +72,103 @@ def test_no_track_is_proposed_when_all_detections_are_used():
     tracker.build_graph()
     problem.remove_detections([(0, 0), (1, 0), (1, 1)])
     assert tracker.propose_track() is None
+
+
+def links_with_weights(graph):
+    """Every link of the graph and its weight: {(from, to): weight}."""
+    return {(u, v): w for u, v, w in graph.edges(data='weight')}
+
+
+def assert_patched_graph_is_like_a_fresh_one(tracker, after):
+    """The graph the tracker patched step by step has the same detections,
+    links and weights as one built afresh from the problem as it is now."""
+    fresh = generate_graph(tracker.problem, tracker.max_score, tracker.score_func)
+    assert set(tracker.graph.nodes) == set(fresh.nodes), after
+    assert links_with_weights(tracker.graph) == links_with_weights(fresh), after
+
+
+@pytest.mark.parametrize("name", [*sessions.SESSIONS, *sessions.RULE_SESSIONS])
+def test_patched_graph_is_like_a_fresh_one_in_every_recorded_session(name, tmp_path, monkeypatch):
+    """In every recorded session (hand-picked and rule-based edits, made-up
+    movie and test.csv, linear score, already-tracked file), after each
+    change the tracker hears of, its patched graph is like a fresh one."""
+    patch = ViterbiTracker.on_event
+    checked = []
+
+    def patch_then_compare(self, message):
+        patch(self, message)
+        if self.graph is not None:
+            assert_patched_graph_is_like_a_fresh_one(self, message)
+            checked.append(message)
+
+    monkeypatch.setattr(ViterbiTracker, "on_event", patch_then_compare)
+    {**sessions.SESSIONS, **sessions.RULE_SESSIONS}[name](tmp_path)
+    assert checked  # the session did change something
+
+
+EDITS = ["accept", "accept edited", "W", "W edited", "X", "D", "Shift-Z", "add"]
+
+
+def random_session(rng, tracked):
+    """A session with 8 frames of up to 6 detections at random positions in a
+    60 x 60 area, so many are within linking distance of each other; with
+    `tracked`, each has an earlier track number from 1 to 3."""
+    frames = [[Detection(rng.randrange(60), rng.randrange(60),
+                         prior_track=rng.randint(1, 3) if tracked else None)
+               for _ in range(rng.randint(0, 6))] for _ in range(8)]
+    return Session(TrackingProblem(Detections(frames, has_prior_tracks=tracked)))
+
+
+def edited(rng, session, track):
+    """The track with one frame's detection swapped for another available
+    one, or taken off, as a user would click it."""
+    track = list(track)
+    t = rng.randrange(len(track))
+    track[t] = rng.choice([-1] + [i for i, d in enumerate(session.detections.frame(t)) if d.active])
+    return track
+
+
+def random_edit(rng, session):
+    """One edit, chosen at random, as the user would make it on the proposed
+    track (or on a detection, for D and Shift-click)."""
+    session.propose_next()
+    track = session.proposal
+    available = [(t, i) for t in range(session.detections.n_frames)
+                 for i, d in enumerate(session.detections.frame(t)) if d.active]
+    edit = rng.choice(EDITS)
+    frame = rng.randrange(session.detections.n_frames)
+    if edit == "add":
+        session.add_detection(frame, rng.randrange(60), rng.randrange(60))
+    elif edit == "D" and available:
+        session.delete_detection(*rng.choice(available))
+    elif track is None:
+        return "nothing proposed"
+    elif edit == "accept":
+        session.accept_track(track)
+    elif edit == "accept edited":
+        session.accept_track(edited(rng, session, track))
+    elif edit == "W":
+        session.save_segment(track, frame)
+    elif edit == "W edited":
+        session.save_segment(edited(rng, session, track), frame)
+    elif edit == "X" and track[frame] != -1:
+        session.delete_all_connections(list(track), frame)
+    elif edit == "Shift-Z":
+        session.delete_segment(track, frame)
+    return edit
+
+
+@pytest.mark.parametrize("tracked", [False, True])
+def test_patched_graph_is_like_a_fresh_one_after_random_edits(tracked):
+    """After any sequence of edits (accepting a track, as proposed or
+    clicked; W on it, as proposed or clicked; X; D; Shift-Z; Shift-click),
+    the patched graph is like a fresh one. 15 random movies, 25 random edits
+    each, with a fixed seed so a failure can be repeated."""
+    for seed in range(15):
+        rng = random.Random(seed)
+        session = random_session(rng, tracked)
+        session.propose()
+        for step in range(25):
+            edit = random_edit(rng, session)
+            assert_patched_graph_is_like_a_fresh_one(
+                session.tracker, f"seed {seed}, step {step}: {edit}")
