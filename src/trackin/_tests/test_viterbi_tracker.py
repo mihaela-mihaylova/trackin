@@ -5,6 +5,7 @@ import pytest
 import trackin._tests.test_core_reference_sessions as sessions
 from trackin.core.detection import Detection, Detections
 from trackin.core.problem import TrackingProblem
+from trackin.core.scoring import link_matrices
 from trackin.core.session import Session
 from trackin.core.trackers.viterbi import ViterbiTracker
 from trackin.core.tracking import generate_graph
@@ -172,3 +173,73 @@ def test_patched_graph_is_like_a_fresh_one_after_random_edits(tracked):
             edit = random_edit(rng, session)
             assert_patched_graph_is_like_a_fresh_one(
                 session.tracker, f"seed {seed}, step {step}: {edit}")
+
+
+def session_with_gaps(frames, max_gap):
+    """A session for these frames of detections, whose tracker may jump over
+    up to max_gap frames."""
+    session = Session(TrackingProblem(Detections(frames)))
+    session.tracker.max_gap = max_gap
+    return session
+
+
+def test_a_track_bridges_a_frame_without_a_detection():
+    """A cell at x = 100, 110, (missing), 130, 140, moving 10 px per frame:
+    with max_gap 1 it is one track with -1 in frame 2; with max_gap 0 it is
+    not."""
+    def proposal(max_gap):
+        cell = [[Detection(50, x, 0, 10)] for x in (100, 110)] + [[]] \
+            + [[Detection(50, x, 0, 10)] for x in (130, 140)]
+        session = session_with_gaps(cell, max_gap)
+        session.propose()
+        return session.proposal
+
+    assert proposal(max_gap=1) == [0, 0, -1, 0, 0]
+    assert proposal(max_gap=0) != [0, 0, -1, 0, 0]
+
+
+def test_deleting_the_detection_in_between_allows_the_jump():
+    """With max_gap 1, the track A -> M -> B goes through M; after D on M
+    the graph is built afresh, and the track jumps from A to B."""
+    session = session_with_gaps([[Detection(50, 100, 0, 10)], [Detection(50, 110, 0, 10)],
+                                 [Detection(50, 120)]], max_gap=1)
+    session.propose()
+    assert session.proposal == [0, 0, 0]
+    session.delete_detection(1, 0)
+    session.propose()
+    assert session.proposal == [0, -1, 0]
+
+
+def assert_only_allowed_links(session, after):
+    """Each step of the proposed track, from one detection to the next (over
+    k frames), is an allowed link, or the fixed link out of its detection."""
+    tracker, problem = session.tracker, session.problem
+    track = session.proposal or []
+    dets = [(t, i) for t, i in enumerate(track) if i >= 0]
+    for t, i in dets:
+        assert problem.detections.is_active((t, i)), after
+    for (t, i), (u, j) in zip(dets, dets[1:]):
+        fixed_target = problem.fixed_links.get((t, i))
+        if fixed_target is not None:
+            assert fixed_target == (u, j), after
+        else:
+            assert u - t <= tracker.max_gap + 1, after
+            _, allowed, _ = link_matrices(problem, t, tracker.max_score, tracker.score_func, u - t)
+            assert allowed[i, j], after
+
+
+@pytest.mark.parametrize("max_gap", [1, 2])
+@pytest.mark.parametrize("tracked", [False, True])
+def test_proposals_with_gaps_use_only_allowed_links_after_random_edits(max_gap, tracked):
+    """After any sequence of random edits with gaps on, each proposed track
+    only uses allowed links: each step from one detection to the next is
+    allowed by link_matrices (over at most max_gap + 1 frames), and every
+    fixed link out of one of its detections is the one it takes."""
+    for seed in range(15):
+        rng = random.Random(seed)
+        session = random_session(rng, tracked)
+        session.tracker.max_gap = max_gap
+        for step in range(25):
+            edit = random_edit(rng, session)
+            session.propose_next()
+            assert_only_allowed_links(session, f"seed {seed}, step {step}: {edit}")

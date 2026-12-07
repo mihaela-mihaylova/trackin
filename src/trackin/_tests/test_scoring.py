@@ -160,3 +160,72 @@ def test_generate_graph_makes_the_same_links_as_one_pair_at_a_time(score_func, m
     assert links == links_one_pair_at_a_time(points, max_score, score_func, tracked)
     # enough links for the comparison to mean something
     assert len(links) > 50
+
+
+def jump_problem(middle=(), tracked=False):
+    """A at (50, 100) moving (0, 13) per frame in frame 0; the detections at
+    the (y, x) of `middle` in frame 1; B1 at (50, 130), B2 at (90, 150) and
+    B3 at (50, 220) in frame 2. With `tracked`, A and B1 are of earlier
+    track 1, and all others of track 2."""
+    def track(number):
+        return number if tracked else None
+    frames = [[Detection(50, 100, 0, 13, prior_track=track(1))],
+              [Detection(y, x, prior_track=track(2)) for y, x in middle],
+              [Detection(50, 130, prior_track=track(1)), Detection(90, 150, prior_track=track(2)),
+               Detection(50, 220, prior_track=track(2))]]
+    return TrackingProblem(Detections(frames, has_prior_tracks=tracked))
+
+
+def test_a_jump_reaches_k_times_the_distance_around_k_times_the_displacement():
+    """Over 2 frames A is predicted at (50, 126) and may link within 80 px:
+    B1 (4 px away) and B2 (about 47 px) are allowed, B3 (94 px) is not. A
+    jump weighs 2 × max_score minus a bonus of up to 1.6, larger the nearer."""
+    _, allowed, weight = link_matrices(jump_problem(), 0, 1600, 'squared', k=2)
+    assert allowed.tolist() == [[True, True, False]]
+    assert weight[0, 0] == pytest.approx(3200 - 1.6 * (1 - 16 / 6400))     # 3198.404
+    assert weight[0, 1] == pytest.approx(3200 - 1.6 * (1 - 2176 / 6400))   # 3198.944
+
+
+def test_a_jump_with_the_linear_score():
+    """With the linear score the same reach (80 px) and weight 80 minus a
+    bonus of up to 0.04."""
+    _, allowed, weight = link_matrices(jump_problem(), 0, 40, 'linear', k=2)
+    assert allowed.tolist() == [[True, True, False]]
+    assert weight[0, 0] == pytest.approx(80 - 0.04 * (1 - 4 / 80))         # 79.962
+
+
+def test_no_jump_past_a_detection_the_start_could_link_to():
+    """Strict rule: M at (50, 150) is within reach of A (37 px from its
+    prediction), so A may not jump over it."""
+    _, allowed, _ = link_matrices(jump_problem(middle=[(50, 150)]), 0, 1600, 'squared', k=2)
+    assert allowed.tolist() == [[False, False, False]]
+
+
+def test_no_jump_onto_a_detection_the_skipped_one_could_link_to():
+    """Strict rule: M at (50, 170) is out of A's reach (57 px), but B1 is
+    within M's reach (40 px), so A may not jump to B1; B2 (45 px from M) is
+    out of M's reach, so A may jump to B2."""
+    _, allowed, _ = link_matrices(jump_problem(middle=[(50, 170)]), 0, 1600, 'squared', k=2)
+    assert allowed.tolist() == [[False, True, False]]
+
+
+def test_a_jump_past_a_far_away_detection_is_allowed():
+    """A detection out of reach of both ends doesn't stop a jump."""
+    _, allowed, _ = link_matrices(jump_problem(middle=[(200, 400)]), 0, 1600, 'squared', k=2)
+    assert allowed.tolist() == [[True, True, False]]
+
+
+def test_a_detection_added_by_hand_stops_a_jump_too():
+    """A detection the user added marks the cell as present, so A may not
+    jump over it, even though it gets no links of its own."""
+    problem = jump_problem()
+    problem.add_detection(1, 50, 150)
+    _, allowed, _ = link_matrices(problem, 0, 1600, 'squared', k=2)
+    assert allowed.tolist() == [[False, False, False]]
+
+
+def test_a_jump_within_an_earlier_track_is_kept():
+    """In a tracked file, A and B1 of the same earlier track stay linked
+    over M (another track), which the strict rule would otherwise block."""
+    _, allowed, _ = link_matrices(jump_problem(middle=[(50, 150)], tracked=True), 0, 1600, 'squared', k=2)
+    assert allowed.tolist() == [[True, False, False]]

@@ -18,8 +18,9 @@ def calculate_score(x1,y1,x2,y2,score):
         return None  
     
 # this function generates a graph of a tracking problem, where nodes correspond to the
-# available detections in frames (time points) and links follow the user's edits
-def generate_graph(problem, max_score, score_func):
+# available detections in frames (time points) and links follow the user's edits; with
+# max_gap above 0, links may also jump over up to max_gap frames without a detection
+def generate_graph(problem, max_score, score_func, max_gap=0):
     points = problem.detections
     # this is the number of frames (time points)
     t_max = points.n_frames
@@ -51,14 +52,17 @@ def generate_graph(problem, max_score, score_func):
             # add nodes to list of nodes per frame, used for adding STXY-edges later
             nodes_per_frame[t].append(f"D_{t}_{i}")
 
-    # add D-D edges: the allowed links between consecutive frames (see
-    # scoring.link_matrices), row by row: detection 0 of frame t to the
-    # detections of frame t+1 in order, then detection 1, ... The order
-    # matters, as it decides which of two equally good tracks is proposed.
+    # add D-D edges: the allowed links from frame t to frame t+k (see
+    # scoring.link_matrices): first the normal ones (k = 1), then the jumps
+    # over 1, 2, ... max_gap frames without a detection, as far as the last
+    # frame. Each row by row: detection 0 of frame t to the detections of
+    # frame t+k in order, then detection 1, ... The order matters, as it
+    # decides which of two equally good tracks is proposed.
     for t in range(t_max-1):
-        _, allowed, weight = link_matrices(problem, t, max_score, score_func)
-        for i, j in zip(*np.nonzero(allowed)):
-            G.add_edge(f"D_{t}_{i}", f"D_{t+1}_{j}", weight=weight[i, j].item())
+        for k in range(1, min(max_gap + 1, t_max - 1 - t) + 1):
+            _, allowed, weight = link_matrices(problem, t, max_score, score_func, k)
+            for i, j in zip(*np.nonzero(allowed)):
+                G.add_edge(f"D_{t}_{i}", f"D_{t+k}_{j}", weight=weight[i, j].item())
 
     G = add_stxy_nodes_and_edges(G, num_frames=t_max, max_score=max_score, nodes_per_frame=nodes_per_frame)
  

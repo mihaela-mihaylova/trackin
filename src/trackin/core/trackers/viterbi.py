@@ -14,10 +14,12 @@ def node_name(det):
 
 class ViterbiTracker:
 
-    def __init__(self, problem, max_score=1600, score_func='squared'):
+    def __init__(self, problem, max_score=1600, score_func='squared', max_gap=0):
         self.problem = problem
         self.max_score = max_score
         self.score_func = score_func
+        # how many frames without a detection a link may jump over
+        self.max_gap = max_gap
         # the graph; None until build_graph, which is done when first needed
         self.graph = None
         problem.subscribe(self.on_event)
@@ -27,12 +29,17 @@ class ViterbiTracker:
         links whose score is at most max_score and the user's edits (links
         fixed with W, tracks ended with X)."""
         print(f'has_prior_tracks: {self.problem.detections.has_prior_tracks}')
-        self.graph = generate_graph(self.problem, self.max_score, self.score_func)
+        self.graph = generate_graph(self.problem, self.max_score, self.score_func, self.max_gap)
 
     def on_event(self, message):
         """Update the graph after a change to the problem. Before the graph
-        is built there is nothing to update."""
+        is built there is nothing to update. With jumps over frames, which
+        jumps are allowed depends on the detections around them, so the
+        graph is built afresh when next needed instead."""
         if self.graph is None:
+            return
+        if self.max_gap > 0:
+            self.graph = None
             return
         if isinstance(message, DetectionsRemoved):
             for det in message.dets:
