@@ -32,6 +32,16 @@ def test_deactivate_keeps_the_detection_in_its_place():
     assert detections.n_active == 2
 
 
+def test_active_ids_lists_the_available_detections():
+    """active_ids() gives the available detections of all frames as (t, i),
+    active_ids(t) those of frame t; a deactivated one is left out."""
+    detections = two_frames()
+    detections._deactivate((0, 0))
+    assert detections.active_ids() == [(0, 1), (1, 0)]
+    assert detections.active_ids(0) == [(0, 1)]
+    assert detections.active_ids(1) == [(1, 0)]
+
+
 def test_append_puts_the_detection_after_all_the_frame_has_had():
     """An added detection gets the next index in its frame, after the
     deleted ones too, and _append returns its (t, i)."""

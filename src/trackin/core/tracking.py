@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 from datetime import datetime
 
-from .scoring import link_matrices
+from .scoring import fixed_link_beyond, link_matrices
 
 # a basic score function to be used when generating edges
 def calculate_score(x1,y1,x2,y2,score):
@@ -63,6 +63,11 @@ def generate_graph(problem, max_score, score_func, max_gap=0):
             _, allowed, weight = link_matrices(problem, t, max_score, score_func, k)
             for i, j in zip(*np.nonzero(allowed)):
                 G.add_edge(f"D_{t}_{i}", f"D_{t+k}_{j}", weight=weight[i, j].item())
+        # fixed links (W) spanning more frames than the jumps above, at weight 0
+        for i in range(len(points.frame(t))):
+            target = fixed_link_beyond(problem, (t, i), max_gap + 1)
+            if target is not None:
+                G.add_edge(f"D_{t}_{i}", f"D_{target[0]}_{target[1]}", weight=0)
 
     G = add_stxy_nodes_and_edges(G, num_frames=t_max, max_score=max_score, nodes_per_frame=nodes_per_frame)
  

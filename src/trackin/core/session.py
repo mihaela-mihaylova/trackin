@@ -7,6 +7,7 @@ import dataclasses
 
 from .detection import Detections
 from .problem import TrackingProblem
+from .scoring import track_links
 from .trackers.viterbi import ViterbiTracker
 
 
@@ -98,10 +99,9 @@ class Session:
     def save_segment_without_update(self, track, upto):
         """Like save_segment, but without proposing a new track."""
         s = track[0:upto+1]
-        # the links between the segment's detections in consecutive frames
-        links = [((i, s[i]), (i + 1, s[i + 1])) for i in range(len(s) - 1)
-                 if s[i] != -1 and s[i + 1] != -1]
-        self.problem.fix_links(links)
+        # the links between the segment's detections: each to the next one,
+        # also across frames without a detection
+        self.problem.fix_links(track_links(s))
 
 
     def delete_segment(self, track, upto):

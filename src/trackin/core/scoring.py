@@ -207,3 +207,24 @@ def _link_tables(problem, t, max_score, score_func, k, link_added=False):
             # X: the track ends here
             allowed[i, :] = False
     return cost, allowed, weight, protected
+
+
+def fixed_link_beyond(problem, source, max_k):
+    """The target of the fixed link (W) out of `source`, if that link spans
+    more than `max_k` frames and its target is still available; else None."""
+    target = problem.fixed_links.get(source)
+    if (target is not None and target[0] - source[0] > max_k
+            and problem.detections.is_active(target)):
+        return target
+    return None
+
+
+def track_links(track):
+    """The links of a track: each detection to the next one, also across
+    frames without a detection (-1)."""
+    previous = None
+    for t, i in enumerate(track):
+        if i >= 0:
+            if previous is not None:
+                yield previous, (t, i)
+            previous = (t, i)

@@ -90,6 +90,13 @@ class Detections:
         """The number of detections still available."""
         return sum(d.active for frame in self._frames for d in frame)
 
+    def active_ids(self, t=None):
+        """The available detections as (t, i): those of frame t, or of all
+        frames if t is None, in frame and index order."""
+        frames = range(self.n_frames) if t is None else [t]
+        return [(f, i) for f in frames
+                for i, d in enumerate(self._frames[f]) if d.active]
+
     # Changing the detections: only through TrackingProblem (core/problem.py),
     # which also keeps the user's edits up to date with them.
 

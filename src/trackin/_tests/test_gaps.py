@@ -10,7 +10,7 @@ from trackin._tests.reference_data import real_detections
 from trackin.core.detection import Detections
 from trackin.core.io import check_and_add_displ_cols
 from trackin.core.problem import TrackingProblem
-from trackin.core.scoring import GAP_BONUS, LinkingParams, link_matrices
+from trackin.core.scoring import GAP_BONUS, LinkingParams, link_matrices, track_links
 from trackin.core.session import Session
 from trackin.core.tracking import generate_graph
 
@@ -22,13 +22,6 @@ def make_problem(rows, n_frames=None, columns=("tframe", "y", "x")):
     """A tracking problem with a detection for each row."""
     df = check_and_add_displ_cols(pd.DataFrame(rows, columns=list(columns)))
     return TrackingProblem(Detections.from_dataframe(df, n_frames or 0))
-
-
-def track_links(track):
-    """The links of a track: each detection to the next one, also across
-    frames without a detection."""
-    dets = [(t, i) for t, i in enumerate(track) if i >= 0]
-    return list(zip(dets, dets[1:]))
 
 
 def solve(problem, max_score=MAX_SCORE, max_gap=0):
@@ -136,6 +129,24 @@ def test_no_outgoing_blocks_gap_links():
     assert detection_links(generate_graph(problem, MAX_SCORE, 'squared', max_gap=2)) == []
 
 
+def test_fixed_link_beyond_the_gap_range_is_kept():
+    """A fixed link spanning 3 frames, with max_gap 0 and 500 px apart, is
+    the only link in the graph, at weight 0."""
+    rows = [(0, 0, 0), (3, 0, 500)]
+    problem = make_problem(rows)
+    problem.fix_links([((0, 0), (3, 0))])
+    graph = generate_graph(problem, MAX_SCORE, 'squared', max_gap=0)
+    assert detection_links(graph) == [((0, 0), (3, 0))]
+    assert graph.edges["D_0_0", "D_3_0"]["weight"] == 0
+
+
+def test_track_links_cross_frames_without_detection():
+    """The links of a track pair each detection with the next one, also
+    across frames without a detection (-1)."""
+    assert list(track_links([0, -1, 2, -1, 1])) == [((0, 0), (2, 2)), ((2, 2), (4, 1))]
+    assert list(track_links([-1, 3, 4, -1])) == [((1, 3), (2, 4))]
+
+
 # -- gap closing ---------------------------------------------------------------------
 
 # Cell A (y=10) is not detected in frame 2; cell B (y=100) is detected everywhere.
@@ -195,6 +206,18 @@ def test_gap_longer_than_max_gap_is_not_bridged():
         tracks = solve(problem, max_gap=max_gap)
         check_valid_tracks(problem, tracks, max_gap=max_gap)
         assert (joined in tracks) == bridged
+
+
+def test_link_fixed_across_a_gap_survives_lowering_max_gap():
+    """W on cell A with max_gap 1 fixes the link across its missing
+    detection; after max_gap is set to 0, the tracks still use it."""
+    session = session_for(make_problem(GAP_ROWS), max_gap=1)
+    session.save_segment_without_update(CELL_A, upto=3)
+    assert session.problem.fixed_links[(1, 0)] == (3, 0)
+    session.set_params(max_gap=0)
+    tracks = solve(session.problem, max_gap=session.tracker.params.max_gap)
+    assert ((1, 0), (3, 0)) in {link for track in tracks for link in track_links(track)}
+    check_valid_tracks(session.problem, tracks)
 
 
 def test_no_jump_onto_another_cells_track():
