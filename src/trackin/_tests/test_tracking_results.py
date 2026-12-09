@@ -15,6 +15,7 @@ from trackin._tests.reference_data import DETECTIONS, REFERENCE_DIR, TRACKED_DET
 from trackin.core.detection import Detections
 from trackin.core.io import check_and_add_displ_cols
 from trackin.core.problem import TrackingProblem
+from trackin.core.scoring import LinkingParams
 from trackin.core.session import Session
 from trackin.core.tracking import generate_graph, generate_track, generate_tracks
 
@@ -61,12 +62,12 @@ def test_tracking_gives_the_recorded_results(name):
 
 
 def test_session_tracks_with_the_tracker_settings():
-    """The tracker's max_score is what the session tracks with: on test.csv,
-    900 (30 px) proposes a different first track than the default 1600
+    """The session's settings are what it tracks with: on test.csv, a
+    max_score of 900 (30 px) proposes a different first track than 1600
     (40 px), the same one as building the graph with 900 directly."""
     def first_proposal(max_score):
-        session = Session(TrackingProblem(Detections.from_dataframe(real_detections("test.csv"))))
-        session.tracker.max_score = max_score
+        session = Session(TrackingProblem(Detections.from_dataframe(real_detections("test.csv"))),
+                          LinkingParams.from_max_score(max_score))
         session.propose()
         return session.proposal
 

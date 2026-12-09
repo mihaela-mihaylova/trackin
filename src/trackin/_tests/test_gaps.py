@@ -10,7 +10,7 @@ from trackin._tests.reference_data import real_detections
 from trackin.core.detection import Detections
 from trackin.core.io import check_and_add_displ_cols
 from trackin.core.problem import TrackingProblem
-from trackin.core.scoring import GAP_BONUS, link_matrices
+from trackin.core.scoring import GAP_BONUS, LinkingParams, link_matrices
 from trackin.core.session import Session
 from trackin.core.tracking import generate_graph
 
@@ -37,9 +37,7 @@ def solve(problem, max_score=MAX_SCORE, max_gap=0):
     copied = TrackingProblem(copy.deepcopy(problem.detections))
     copied.fixed_links = dict(problem.fixed_links)
     copied.no_outgoing = set(problem.no_outgoing)
-    session = Session(copied)
-    session.tracker.max_score = max_score
-    session.tracker.max_gap = max_gap
+    session = Session(copied, LinkingParams.from_max_score(max_score), max_gap=max_gap)
     tracks = []
     while (track := session.tracker.propose_track()) is not None:
         dets = [(t, i) for t, i in enumerate(track) if i >= 0]
@@ -52,10 +50,7 @@ def solve(problem, max_score=MAX_SCORE, max_gap=0):
 
 def session_for(problem, max_score=MAX_SCORE, max_gap=0):
     """A session for the problem, with these tracker settings."""
-    session = Session(problem)
-    session.tracker.max_score = max_score
-    session.tracker.max_gap = max_gap
-    return session
+    return Session(problem, LinkingParams.from_max_score(max_score), max_gap=max_gap)
 
 
 def check_valid_tracks(problem, tracks, max_score=MAX_SCORE, max_gap=0):

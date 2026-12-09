@@ -140,7 +140,10 @@ def open_detections(w, csv_path):
         w.clear_detections_and_tracks()
 
     csv_data = check_and_add_displ_cols(new_csv_data)
-    w.state.session = Session.from_dataframe(csv_data, n_frames=len(w.state.images))
+    # tracked with the settings shown in the widget
+    w.state.session = Session.from_dataframe(csv_data, n_frames=len(w.state.images),
+                                             params=w.tracking_settings.selection())
+    w.settings_changed()
 
     csv_filename = file_stem(csv_path)
     # generate the current timestamp

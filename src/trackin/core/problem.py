@@ -51,6 +51,11 @@ class TrackingProblem:
         """Call `listener` with every message the problem sends."""
         self._listeners.append(listener)
 
+    def unsubscribe(self, listener):
+        """Stop calling `listener` with the problem's messages."""
+        if listener in self._listeners:
+            self._listeners.remove(listener)
+
     def _send(self, message):
         for listener in self._listeners:
             listener(message)

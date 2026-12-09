@@ -8,8 +8,11 @@ import numpy as np
 from .plugin_state import PluginState
 from . import _loading
 from ._help_dialog import show_help
+from ._interaction import show_messages, use_proposed_track
+from ._layers import update_image
 from ._session_files import ElidedPathLabel, SessionFilesPanel
 from ._navigation import Navigator
+from ._settings import TrackingSettings
 from ._viewer_setup import initialize_viewer
 from .core.session import Session
 
@@ -94,6 +97,12 @@ class TrackinWidget(QWidget):
         self.session_files = SessionFilesPanel()
         layout.addWidget(self.session_files)
 
+        # The tracking settings (linking distance, frames skipped, score),
+        # used when detections are loaded, and changed later with Apply
+        self.tracking_settings = TrackingSettings(on_change=self.settings_changed,
+                                                  on_apply=self.apply_settings)
+        layout.addWidget(self.tracking_settings.native)
+
         # The Detections and Connections counts, shown once there is a graph
         self.dets_label = QLabel()
         self.conns_label = QLabel()
@@ -124,9 +133,38 @@ class TrackinWidget(QWidget):
             state.n_detections_shown = counts["detections"]
             state.n_connections_shown = counts["connections"]
             self.dets_label.setText(f"Detections: {state.n_detections_shown}")
-            self.conns_label.setText(f"Connections: {state.n_connections_shown}")
+            gaps = counts["gap_connections"]
+            self.conns_label.setText(f"Connections: {state.n_connections_shown}"
+                                     + (f" ({gaps} across gaps)" if gaps else ""))
         self.dets_label.setVisible(loaded)
         self.conns_label.setVisible(loaded)
+
+    def settings_changed(self):
+        """Enable Apply only when detections are loaded and the settings
+        shown are valid and differ from those in use."""
+        try:
+            shown = self.tracking_settings.selection()
+        except ValueError:
+            shown = None
+        self.tracking_settings.apply_button.enabled = (
+            self.state.csv_loaded and shown is not None
+            and shown != self.state.session.tracker.params)
+
+    def apply_settings(self):
+        """Track with the settings shown from now on, keeping all edits, and
+        show the new proposed track from frame 0, as it may differ from the
+        old one in any frame."""
+        params = self.tracking_settings.selection()
+        if params == self.state.session.tracker.params:
+            return      # nothing to change; re-proposing would only throw away the track being edited
+        show_messages(self.state.session.set_params(params))
+        use_proposed_track(self)
+        self.state.current_frame = 0
+        self.navigator.image_slider.image_index.value = self.state.current_frame
+        update_image(self)
+        self.refresh_stats()
+        self.settings_changed()        # Apply off again: these settings are now in use
+        self.focus()
 
     def update_file_paths_display(self):
         """Show the output files' paths once a detections file is loaded,
@@ -171,5 +209,7 @@ class TrackinWidget(QWidget):
 
         # There is no graph now, so this hides the widget's counts
         self.refresh_stats()
+        # and there are no detections to apply settings to
+        self.settings_changed()
 
         print("Cleared all detections and tracks.")

@@ -1,6 +1,10 @@
 """Which links between detections are allowed, and what they cost: the rule
 the tracking graph is built from (see tracking.generate_graph)."""
 
+import math
+from dataclasses import dataclass, field
+from typing import Literal
+
 import numpy as np
 
 # The largest bonus a jump over frames gets, as a share of max_score: it
@@ -8,12 +12,58 @@ import numpy as np
 # candidate nearest to the prediction
 GAP_BONUS = 0.001
 
+SCORE_FUNCS = ("squared", "linear")
+
 
 def cost_limit(k, max_score, score_func):
     """The largest allowed score of a link spanning k frames: k times the
     linking distance, so k² × max_score for 'squared' (max_score is the
     distance squared) and k × max_score for 'linear'."""
     return k * k * max_score if score_func == 'squared' else k * max_score
+
+
+@dataclass
+class LinkingParams:
+    """The tracking settings. Each field's metadata describes its control in
+    the widget: label, unit, min, max, step, and widget ("slider")."""
+
+    max_distance: float = field(
+        default=40.0,
+        metadata={"label": "max linking distance", "unit": "px", "min": 1.0, "max": 200.0, "step": 1.0, "widget": "slider"},
+    )
+    max_gap: int = field(
+        default=0,
+        metadata={"label": "max frames skipped", "min": 0, "max": 10, "step": 1},
+    )
+    score_func: Literal["squared", "linear"] = field(default="squared", metadata={"label": "score"})
+
+    def __post_init__(self):
+        if self.score_func not in SCORE_FUNCS:
+            raise ValueError(f"score_func must be one of {SCORE_FUNCS}, got {self.score_func!r}")
+        if not self.max_distance > 0:
+            raise ValueError("max_distance must be > 0")
+        if self.max_gap < 0 or int(self.max_gap) != self.max_gap:
+            raise ValueError("max_gap must be a whole number >= 0")
+        self.max_gap = int(self.max_gap)
+
+    @property
+    def max_score(self):
+        """The largest allowed score of a link between consecutive frames:
+        max_distance squared for the 'squared' score, max_distance for
+        'linear'. Also what the graph charges for a frame without a
+        detection."""
+        return self.max_distance ** 2 if self.score_func == "squared" else float(self.max_distance)
+
+    def cost_limit(self, k):
+        """The largest allowed score of a link spanning k frames (see cost_limit)."""
+        return cost_limit(k, self.max_score, self.score_func)
+
+    @classmethod
+    def from_max_score(cls, max_score, score_func="squared", **kwargs):
+        """Settings from a largest allowed score, e.g. 1600 (40 px) for the
+        squared score."""
+        distance = math.sqrt(max_score) if score_func == "squared" else max_score
+        return cls(max_distance=distance, score_func=score_func, **kwargs)
 
 
 def link_matrices(problem, t, max_score, score_func, k=1):
@@ -118,7 +168,20 @@ def _link_tables(problem, t, max_score, score_func, k, link_added=False):
                                 for b in target] for a in source], dtype=bool)
         allowed = allowed | same_track
         weight = np.where(same_track, cost * (1 / max_score), weight)
-        protected |= same_track
+        if k == 1:
+            # a normal link (one frame): same-track links are protected, as before
+            protected |= same_track
+        else:
+            # the track numbers of the available detections in the frames
+            # between A's frame (t) and B's frame (t + k): frames t+1 … t+k-1
+            in_skipped = {d.prior_track for j in range(1, k)
+                          for d in detections.frame(t + j) if d.active}
+            # for each detection A in frame t: True if A's own track has
+            # nothing in those frames (a real gap in the earlier track)
+            gap_in_track = np.array([a.prior_track not in in_skipped for a in source], dtype=bool)
+            # a jump within an earlier track is protected only from such an A;
+            # otherwise the strict rule decides, as for any other jump
+            protected |= same_track & gap_in_track[:, None]
 
     # Only available detections are linked: not deleted, and not added by
     # hand (an added detection only gets the links to start or end a track),

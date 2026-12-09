@@ -5,7 +5,7 @@ import pytest
 
 from trackin.core.detection import Detection, Detections
 from trackin.core.problem import TrackingProblem
-from trackin.core.scoring import link_matrices
+from trackin.core.scoring import LinkingParams, link_matrices
 from trackin.core.tracking import generate_graph
 
 
@@ -229,3 +229,40 @@ def test_a_jump_within_an_earlier_track_is_kept():
     over M (another track), which the strict rule would otherwise block."""
     _, allowed, _ = link_matrices(jump_problem(middle=[(50, 150)], tracked=True), 0, 1600, 'squared', k=2)
     assert allowed.tolist() == [[True, False, False]]
+
+
+def test_a_jump_within_an_earlier_track_past_its_own_detection_is_not_kept():
+    """In a tracked file, A and B1 of track 1 are not kept linked over M when
+    M is of track 1 too: that track has no gap there, so the strict rule
+    applies (A could link to M) and the track goes through M. Once M is
+    deleted, the track has a gap there, and the jump is kept again."""
+    problem = TrackingProblem(Detections([
+        [Detection(50, 100, 0, 13, prior_track=1)],                               # A
+        [Detection(50, 150, prior_track=1)],                                      # M
+        [Detection(50, 130, prior_track=1), Detection(90, 150, prior_track=2)],   # B1, B2
+    ], has_prior_tracks=True))
+    _, allowed, _ = link_matrices(problem, 0, 1600, 'squared', k=2)
+    assert allowed.tolist() == [[False, False]]
+    problem.remove_detections([(1, 0)])                                           # D on M
+    _, allowed, _ = link_matrices(problem, 0, 1600, 'squared', k=2)
+    assert allowed.tolist() == [[True, True]]
+
+
+def test_linking_params_work_out_max_score_and_the_jump_limit():
+    """max_score is the linking distance squared for the squared score and
+    the distance itself for linear; a jump over k frames is limited to k
+    times the distance."""
+    assert LinkingParams().max_score == 1600
+    assert LinkingParams().cost_limit(2) == 6400
+    assert LinkingParams(score_func="linear").max_score == 40
+    assert LinkingParams(score_func="linear").cost_limit(2) == 80
+    assert LinkingParams.from_max_score(900) == LinkingParams(max_distance=30)
+
+
+def test_linking_params_refuse_invalid_settings():
+    """A distance of 0 or less, a negative or fractional gap, and an unknown
+    score are refused; a whole number given as a decimal is accepted."""
+    for invalid in ({"max_distance": 0}, {"max_gap": -1}, {"max_gap": 1.5}, {"score_func": "cubic"}):
+        with pytest.raises(ValueError):
+            LinkingParams(**invalid)
+    assert LinkingParams(max_gap=2.0).max_gap == 2

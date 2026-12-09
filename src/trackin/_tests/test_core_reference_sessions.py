@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from trackin.core.io import append_to_session_file, check_and_add_displ_cols, read_detections_csv, write_leftover_file
+from trackin.core.scoring import LinkingParams
 from trackin.core.session import Session
 from trackin._tests.reference_data import DETECTIONS, N_FRAMES, REFERENCE_DIR, TRACKED_DETECTIONS, real_detections
 
@@ -21,9 +22,8 @@ def load(detections, folder, max_score=1600, score_func="squared"):
     csv_path = folder / "detections.csv"
     detections.to_csv(csv_path, index=False)
     session = Session.from_dataframe(
-        check_and_add_displ_cols(read_detections_csv(csv_path)), n_frames=N_FRAMES)
-    session.tracker.max_score = max_score
-    session.tracker.score_func = score_func
+        check_and_add_displ_cols(read_detections_csv(csv_path)), n_frames=N_FRAMES,
+        params=LinkingParams.from_max_score(max_score, score_func))
     session.propose()
     return session
 

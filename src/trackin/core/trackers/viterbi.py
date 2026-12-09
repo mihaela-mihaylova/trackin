@@ -2,7 +2,10 @@
 graph of the detections (see tracking.generate_graph). The tracker builds
 the graph when asked, and keeps it up to date with the problem's messages."""
 
+import dataclasses
+
 from ..problem import DetectionAdded, DetectionsRemoved, LinksFixed, OutgoingForbidden
+from ..scoring import LinkingParams
 from ..tracking import add_node_with_dummy_edges, generate_graph, generate_track, remove_all_successors
 
 
@@ -14,22 +17,34 @@ def node_name(det):
 
 class ViterbiTracker:
 
-    def __init__(self, problem, max_score=1600, score_func='squared', max_gap=0):
+    def __init__(self, problem, params=None, **kwargs):
+        """A tracker for `problem` with the tracking settings `params` (by
+        default LinkingParams()). Single settings can also be given by name,
+        e.g. max_gap=1: on their own they make the settings, and with
+        `params` they replace those fields of it."""
         self.problem = problem
-        self.max_score = max_score
-        self.score_func = score_func
-        # how many frames without a detection a link may jump over
-        self.max_gap = max_gap
+        if params is None:
+            params = LinkingParams(**kwargs)
+        elif kwargs:
+            params = dataclasses.replace(params, **kwargs)
+        # the tracking settings: linking distance, frames skipped, score
+        self.params = params
         # the graph; None until build_graph, which is done when first needed
         self.graph = None
         problem.subscribe(self.on_event)
 
+    def close(self):
+        """Stop hearing of the problem's changes, e.g. when a tracker with
+        other settings takes over."""
+        self.problem.unsubscribe(self.on_event)
+
     def build_graph(self):
         """Build the graph of the problem: its available detections, with
-        links whose score is at most max_score and the user's edits (links
-        fixed with W, tracks ended with X)."""
+        links within the linking distance and the user's edits (links fixed
+        with W, tracks ended with X)."""
         print(f'has_prior_tracks: {self.problem.detections.has_prior_tracks}')
-        self.graph = generate_graph(self.problem, self.max_score, self.score_func, self.max_gap)
+        self.graph = generate_graph(self.problem, self.params.max_score, self.params.score_func,
+                                    self.params.max_gap)
 
     def on_event(self, message):
         """Update the graph after a change to the problem. Before the graph
@@ -38,7 +53,7 @@ class ViterbiTracker:
         graph is built afresh when next needed instead."""
         if self.graph is None:
             return
-        if self.max_gap > 0:
+        if self.params.max_gap > 0:
             self.graph = None
             return
         if isinstance(message, DetectionsRemoved):
@@ -65,7 +80,7 @@ class ViterbiTracker:
             add_node_with_dummy_edges(node=node_name(message.det), time_point=t, idx=i,
                                       y=d.y, x=d.x, displ_y=0, displ_x=0, G=self.graph,
                                       highest_frame_id=self.problem.detections.n_frames-1,
-                                      max_score=self.max_score)
+                                      max_score=self.params.max_score)
             print(f'Added node {node_name(message.det)}.')
 
     def propose_track(self):
@@ -83,13 +98,20 @@ class ViterbiTracker:
         return track
 
     def stats(self):
-        """The number of detections and connections in the graph, as shown in
-        the widget ("Detections: …", "Connections: …"). The graph's start, end
-        and per-frame helper nodes, and their links, are not counted."""
+        """The numbers of the graph, as shown in the widget: its detections;
+        its connections, the links to start and end a track included (the
+        graph's start, end and per-frame helper nodes, and the links between
+        them, are not counted); and how many of those connections jump over
+        frames without a detection (gap_connections)."""
         if self.graph is None:
             self.build_graph()
         n_frames = self.problem.detections.n_frames
+        gap_connections = sum(
+            1 for u, v in self.graph.edges()
+            if self.graph.nodes[u]["type"] == "D" and self.graph.nodes[v]["type"] == "D"
+            and self.graph.nodes[v]["time_point"] - self.graph.nodes[u]["time_point"] > 1)
         return {
             "detections": self.graph.number_of_nodes() - 2 - 2 * (n_frames - 1),
             "connections": self.graph.number_of_edges() - 2 * (n_frames - 1),
+            "gap_connections": gap_connections,
         }

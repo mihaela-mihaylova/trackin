@@ -5,7 +5,7 @@ import pytest
 import trackin._tests.test_core_reference_sessions as sessions
 from trackin.core.detection import Detection, Detections
 from trackin.core.problem import TrackingProblem
-from trackin.core.scoring import link_matrices
+from trackin.core.scoring import LinkingParams, link_matrices
 from trackin.core.session import Session
 from trackin.core.trackers.viterbi import ViterbiTracker
 from trackin.core.tracking import generate_graph
@@ -83,7 +83,8 @@ def links_with_weights(graph):
 def assert_patched_graph_is_like_a_fresh_one(tracker, after):
     """The graph the tracker patched step by step has the same detections,
     links and weights as one built afresh from the problem as it is now."""
-    fresh = generate_graph(tracker.problem, tracker.max_score, tracker.score_func)
+    params = tracker.params
+    fresh = generate_graph(tracker.problem, params.max_score, params.score_func, params.max_gap)
     assert set(tracker.graph.nodes) == set(fresh.nodes), after
     assert links_with_weights(tracker.graph) == links_with_weights(fresh), after
 
@@ -178,9 +179,13 @@ def test_patched_graph_is_like_a_fresh_one_after_random_edits(tracked):
 def session_with_gaps(frames, max_gap):
     """A session for these frames of detections, whose tracker may jump over
     up to max_gap frames."""
-    session = Session(TrackingProblem(Detections(frames)))
-    session.tracker.max_gap = max_gap
-    return session
+    return Session(TrackingProblem(Detections(frames)), max_gap=max_gap)
+
+
+def gap_cell():
+    """A cell at x = 100, 110, (missing), 130, 140, moving 10 px per frame."""
+    return [[Detection(50, x, 0, 10)] for x in (100, 110)] + [[]] \
+        + [[Detection(50, x, 0, 10)] for x in (130, 140)]
 
 
 def test_a_track_bridges_a_frame_without_a_detection():
@@ -188,9 +193,7 @@ def test_a_track_bridges_a_frame_without_a_detection():
     with max_gap 1 it is one track with -1 in frame 2; with max_gap 0 it is
     not."""
     def proposal(max_gap):
-        cell = [[Detection(50, x, 0, 10)] for x in (100, 110)] + [[]] \
-            + [[Detection(50, x, 0, 10)] for x in (130, 140)]
-        session = session_with_gaps(cell, max_gap)
+        session = session_with_gaps(gap_cell(), max_gap)
         session.propose()
         return session.proposal
 
@@ -210,10 +213,72 @@ def test_deleting_the_detection_in_between_allows_the_jump():
     assert session.proposal == [0, -1, 0]
 
 
+@pytest.mark.parametrize("max_gap", [1, 2])
+def test_a_tracked_cell_is_not_skipped_with_gaps_on(max_gap):
+    """A cell standing still at (1071, 1169), detected in every frame and of
+    one earlier track: with gaps on, its track still goes through every
+    detection instead of jumping over some (same-track links cost almost
+    nothing, so a jump and the way through tie)."""
+    frames = [[Detection(1071, 1169 + x, prior_track=316)] for x in (0, 0, 1, 0, 0)]
+    session = Session(TrackingProblem(Detections(frames, has_prior_tracks=True)), max_gap=max_gap)
+    session.propose()
+    assert session.proposal == [0, 0, 0, 0, 0]
+
+
+def test_x_in_a_frame_without_a_detection_changes_nothing():
+    """X in a frame the track skips (-1) has no detection to end the track
+    at: it changes nothing, and says so instead of failing."""
+    session = session_with_gaps(gap_cell(), max_gap=1)
+    session.propose()
+    track = list(session.proposal)                         # [0, 0, -1, 0, 0]
+    messages = session.delete_all_connections(track, 2)
+    assert messages == ['The track has no detection in this frame to end it at.']
+    assert track == [0, 0, -1, 0, 0]
+    assert session.problem.no_outgoing == set()
+
+
+def test_tracker_settings_can_be_given_by_name():
+    """Single settings given by name make the settings, or replace those
+    fields of the given settings, which stay unchanged themselves."""
+    problem = TrackingProblem(Detections([[Detection(0, 0)]]))
+    assert ViterbiTracker(problem, max_gap=1).params == LinkingParams(max_gap=1)
+    params = LinkingParams(max_distance=30)
+    tracker = ViterbiTracker(problem, params, max_gap=2)
+    assert tracker.params == LinkingParams(max_distance=30, max_gap=2)
+    assert params.max_gap == 0
+
+
+def test_new_settings_keep_the_edits_and_propose_again():
+    """set_params: a new tracker with the new settings takes over the same
+    problem, so a W link made before is kept, and proposes a track (here
+    bridging the missing detection); the old tracker no longer listens."""
+    session = session_with_gaps(gap_cell(), max_gap=0)
+    session.propose()
+    session.save_segment([0, 0, -1, -1, -1], 1)           # W: frame 0 → frame 1
+    old = session.tracker
+    session.set_params(max_gap=1)
+    assert session.tracker is not old
+    assert session.problem.fixed_links == {(0, 0): (1, 0)}
+    assert session.proposal == [0, 0, -1, 0, 0]
+    assert old.on_event not in session.problem._listeners
+
+
+def test_the_settings_in_use_change_nothing():
+    """Settings equal to those in use keep the tracker and the track being
+    edited."""
+    session = session_with_gaps(gap_cell(), max_gap=1)
+    session.propose()
+    session.proposal = [0, -1, -1, -1, -1]                # as clicked by the user
+    tracker = session.tracker
+    assert session.set_params(max_gap=1) == []
+    assert session.tracker is tracker
+    assert session.proposal == [0, -1, -1, -1, -1]
+
+
 def assert_only_allowed_links(session, after):
     """Each step of the proposed track, from one detection to the next (over
     k frames), is an allowed link, or the fixed link out of its detection."""
-    tracker, problem = session.tracker, session.problem
+    params, problem = session.tracker.params, session.problem
     track = session.proposal or []
     dets = [(t, i) for t, i in enumerate(track) if i >= 0]
     for t, i in dets:
@@ -223,8 +288,8 @@ def assert_only_allowed_links(session, after):
         if fixed_target is not None:
             assert fixed_target == (u, j), after
         else:
-            assert u - t <= tracker.max_gap + 1, after
-            _, allowed, _ = link_matrices(problem, t, tracker.max_score, tracker.score_func, u - t)
+            assert u - t <= params.max_gap + 1, after
+            _, allowed, _ = link_matrices(problem, t, params.max_score, params.score_func, u - t)
             assert allowed[i, j], after
 
 
@@ -238,7 +303,7 @@ def test_proposals_with_gaps_use_only_allowed_links_after_random_edits(max_gap, 
     for seed in range(15):
         rng = random.Random(seed)
         session = random_session(rng, tracked)
-        session.tracker.max_gap = max_gap
+        session.set_params(max_gap=max_gap)
         for step in range(25):
             edit = random_edit(rng, session)
             session.propose_next()

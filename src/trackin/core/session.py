@@ -3,6 +3,8 @@ and the user's edits), the tracker that proposes tracks for it, and the
 actions that edit it (accept a track, save or delete a segment, delete or
 add a detection). Uses neither napari nor Qt."""
 
+import dataclasses
+
 from .detection import Detections
 from .problem import TrackingProblem
 from .trackers.viterbi import ViterbiTracker
@@ -16,13 +18,15 @@ class Session:
     Each action tells the problem what the user did; the tracker hears of
     it from the problem, and is then asked for the next track."""
 
-    def __init__(self, problem=None):
+    def __init__(self, problem=None, params=None, **kwargs):
         # the detections, with the detections file's extra columns (written
         # back out after the standard columns in every output file), and the
         # links fixed with W and tracks ended with X
         self.problem = problem if problem is not None else TrackingProblem(Detections())
-        # proposes the tracks; keeps up to date with the problem by itself
-        self.tracker = ViterbiTracker(self.problem)
+        # proposes the tracks, with the tracking settings `params` (by default
+        # LinkingParams(); single settings can also be given by name, see
+        # ViterbiTracker); keeps up to date with the problem by itself
+        self.tracker = ViterbiTracker(self.problem, params, **kwargs)
         # the proposed track: the detection's index in each frame, or -1
         self.proposal = []
         # the accepted tracks, in the order they were accepted: track number
@@ -32,10 +36,28 @@ class Session:
         self.accepted = []
 
     @classmethod
-    def from_dataframe(cls, df, n_frames=0):
+    def from_dataframe(cls, df, n_frames=0, params=None, **kwargs):
         """A session with the detections of a detections table, in at least
-        n_frames frames (see Detections.from_dataframe)."""
-        return cls(TrackingProblem(Detections.from_dataframe(df, n_frames)))
+        n_frames frames (see Detections.from_dataframe), tracked with the
+        settings `params` (and single settings given by name)."""
+        return cls(TrackingProblem(Detections.from_dataframe(df, n_frames)), params, **kwargs)
+
+    def set_params(self, params=None, **kwargs):
+        """Track with other settings from now on, keeping every edit made so
+        far: a new tracker for the same problem takes over and proposes the
+        next track. The settings are `params`, or those in use if none are
+        given, with single settings given by name replaced (e.g. max_gap=1).
+        Settings equal to those in use change nothing, so the track being
+        edited is kept. Returns the messages for the user, as propose_next."""
+        if params is None:
+            params = self.tracker.params
+        if kwargs:
+            params = dataclasses.replace(params, **kwargs)
+        if params == self.tracker.params:
+            return []
+        self.tracker.close()
+        self.tracker = ViterbiTracker(self.problem, params)
+        return self.propose_next()
 
     @property
     def detections(self):
@@ -102,6 +124,9 @@ class Session:
         # e.g. right after images are reloaded, before a new CSV is loaded
         if not track:
             return ['No detections left.']
+        # no detection in this frame (a frame the track skips): nothing to end it at
+        if track[t] < 0:
+            return ['The track has no detection in this frame to end it at.']
         if t != self.detections.n_frames-1:
             self.problem.forbid_outgoing((t, track[t]))
             # assign -1 to all consecutive positions in the track, because all further edges become irrelevant

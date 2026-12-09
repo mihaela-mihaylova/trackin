@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 import pytest
+from magicgui.widgets import FloatSlider
 
 import numpy as np
 import pandas as pd
@@ -14,12 +15,15 @@ import trackin.core.io as core_io
 import trackin._widget as widget
 from trackin.core.detection import Detection, Detections
 from trackin.core.problem import TrackingProblem
+from trackin.core.scoring import LinkingParams
 from trackin.core.session import Session
+from trackin._settings import TrackingSettings
 from trackin._loading import add_white_border
 from trackin.core.io import check_and_add_displ_cols, generate_upd_track_filename, write_leftover_file
 from trackin.plugin_state import PluginState
 from trackin._viewer_setup import initialize_viewer
 from trackin._tests.stand_in_widget import stand_in_widget
+from trackin._tests.test_gaps import solve
 
 
 # two cells over three frames
@@ -1189,3 +1193,175 @@ def test_add_track_file_is_refused_after_new_images(tmp_path, monkeypatch, loade
     assert messages == ["Load Images and Detections First."]
     assert dialogs == []
     assert w.state.combined_file == ""
+
+
+# -- the tracking settings -------------------------------------------------------
+
+# a cell at x = 100, 110, (missing), 130, 140, moving 10 px per frame
+GAP_CSV = "tframe,y,x,displ_y,displ_x\n0,50,100,0,10\n1,50,110,0,10\n3,50,130,0,10\n4,50,140,0,10\n"
+
+
+def gap_frames():
+    """The detections of GAP_CSV, frame by frame."""
+    return [[Detection(50, x, 0, 10)] for x in (100, 110)] + [[]] \
+        + [[Detection(50, x, 0, 10)] for x in (130, 140)]
+
+
+def load_gap_cell(w, tmp_path):
+    """Load the images and GAP_CSV into the stand-in widget w."""
+    images_folder, detections_file = write_dataset(tmp_path, GAP_CSV, n_frames=5)
+    _loading.open_images_folder(w, str(images_folder))
+    _loading.open_detections(w, str(detections_file))
+
+
+def test_settings_controls_are_built_from_linking_params(qapp):
+    """One control per setting, with its label, range and default: a slider
+    for the linking distance (1-200 px), a number box for frames skipped
+    (0-10), and a choice of score; they give back the default settings,
+    and Apply starts off."""
+    settings = TrackingSettings(on_change=lambda: None, on_apply=lambda: None)
+    distance, gap, score = settings.controls
+    assert (distance.name, distance.label) == ("max_distance", "max linking distance (px)")
+    assert (distance.min, distance.max, distance.value) == (1, 200, 40)
+    assert (gap.name, gap.label) == ("max_gap", "max frames skipped")
+    assert (gap.min, gap.max, gap.value) == (0, 10, 0)
+    assert (score.name, score.label, score.value) == ("score_func", "score", "squared")
+    assert settings.selection() == LinkingParams()
+    assert not settings.apply_button.enabled
+
+
+def test_apply_is_on_only_when_loaded_settings_differ(tmp_path):
+    """Apply is off before detections are loaded, and a setting chosen then
+    is used when they are; after loading, Apply turns on when a setting
+    differs from the one in use, and off again when it is set back."""
+    w = stand_in_widget(ViewerModel())
+    controls, apply = w.tracking_settings.controls, w.tracking_settings.apply_button
+    controls.max_gap.value = 1
+    assert not apply.enabled
+    load_gap_cell(w, tmp_path)
+    assert w.state.session.tracker.params.max_gap == 1
+    assert not apply.enabled
+    controls.max_gap.value = 0
+    assert apply.enabled
+    controls.max_gap.value = 1
+    assert not apply.enabled
+
+
+def test_apply_with_frames_skipped_bridges_a_missing_detection(tmp_path):
+    """After loading the cell missing in frame 2, its track is not bridged;
+    with max frames skipped 1 and Apply, it is one track with -1 in frame 2,
+    shown from frame 0, and Apply is off again."""
+    w = stand_in_widget(ViewerModel())
+    load_gap_cell(w, tmp_path)
+    assert w.state.track != [0, 0, -1, 0, 0]
+    w.state.current_frame = 3
+    w.tracking_settings.controls.max_gap.value = 1
+    w.tracking_settings.apply_button.native.click()
+    assert w.state.track == [0, 0, -1, 0, 0]
+    assert w.state.current_frame == 0
+    assert not w.tracking_settings.apply_button.enabled
+
+
+def test_connections_show_how_many_jump_across_gaps(qapp):
+    """The Connections count says how many of the connections jump over a
+    frame without a detection, and says nothing when none do."""
+    parent = widget.QWidget()  # never shown, so the labels open no window
+    stand_in = SimpleNamespace(dets_label=widget.QLabel(parent), conns_label=widget.QLabel(parent))
+    for max_gap, ending in ((0, ""), (1, " (1 across gaps)")):
+        stand_in.state = PluginState()
+        stand_in.state.session = Session(TrackingProblem(Detections(gap_frames())), max_gap=max_gap)
+        connections = stand_in.state.session.stats()["connections"]
+        widget.TrackinWidget.refresh_stats(stand_in)
+        assert stand_in.conns_label.text() == f"Connections: {connections}{ending}"
+
+
+# Two cells 20 px apart (y = 10 and 30), moving 2 px per frame, over 3 frames
+TWO_CELLS_CSV = "tframe,y,x\n0,10,10\n0,30,10\n1,10,12\n1,30,12\n2,10,14\n2,30,14\n"
+
+
+@pytest.fixture
+def two_cells_widget(tmp_path):
+    """A stand-in widget with the images and TWO_CELLS_CSV loaded."""
+    w = stand_in_widget(ViewerModel())
+    images_folder, detections_file = write_dataset(tmp_path, TWO_CELLS_CSV, n_frames=3)
+    _loading.open_images_folder(w, str(images_folder))
+    _loading.open_detections(w, str(detections_file))
+    return w
+
+
+def test_tracker_panel_builds_widgets_from_params(qapp):
+    """The controls are built from the settings: a slider for the linking
+    distance with its label and range, whose value the settings follow;
+    nothing to apply to before detections are loaded."""
+    w = stand_in_widget(ViewerModel())
+    panel = w.tracking_settings
+    assert [x.name for x in panel.controls] == ["max_distance", "max_gap", "score_func"]
+    slider = panel.controls.max_distance
+    assert isinstance(slider, FloatSlider)
+    assert slider.label == "max linking distance (px)"
+    assert (slider.min, slider.max, slider.value) == (1.0, 200.0, 40.0)
+    slider.value = 25
+    assert panel.selection().max_distance == 25
+    assert not panel.apply_button.enabled  # nothing to apply to before detections are loaded
+
+
+def test_distance_slider_applies_on_click(two_cells_widget):
+    """A new linking distance is only used once Apply is clicked: at 40 px
+    each detection links to both detections of the next frame (8 links), at
+    15 px only to its own cell's (4 links). Connections also count 2 links
+    per detection, to start and end a track there."""
+    widget = two_cells_widget
+    state, panel = widget.state, widget.tracking_settings
+    widget.navigator.next_image()
+    widget.navigator.next_image()
+    assert state.session.stats()["connections"] == 8 + 2 * 6  # 2 px along each cell, 20 px across
+    assert not panel.apply_button.enabled
+
+    panel.controls.max_distance.value = 10
+    assert state.session.tracker.params.max_distance == 40  # only applied on click
+    assert panel.apply_button.enabled
+
+    panel.controls.max_distance.value = 15
+    panel.apply_button.native.click()
+    assert state.session.tracker.params.max_distance == 15
+    assert state.session.stats()["connections"] == 4 + 2 * 6
+    assert state.current_frame == 0
+    assert not panel.apply_button.enabled
+
+
+def test_unchanged_parameters_keep_the_edited_track(two_cells_widget):
+    """Applying the settings in use changes nothing: the track as clicked
+    by the user is kept."""
+    widget = two_cells_widget
+    state = widget.state
+    state.track[1] = 1 - state.track[1]
+    edited = list(state.track)
+    widget.apply_settings()
+    assert state.track == edited
+
+
+def test_applying_max_gap_bridges_a_missing_detection(two_cells_widget, tmp_path):
+    """With max frames skipped 1, the cell at y = 10, missing in frame 1,
+    can be one track. The other cell's detection in frame 1 is within reach,
+    so the tracker does not jump yet; once that cell's track is accepted,
+    the jump is taken."""
+    widget = two_cells_widget
+    gap_csv = tmp_path / "gap.csv"
+    gap_csv.write_text("tframe,y,x\n0,10,10\n0,30,10\n1,30,12\n2,10,14\n2,30,14\n")  # y=10 missing in frame 1
+    _loading.open_detections(widget, str(gap_csv))
+    state, panel = widget.state, widget.tracking_settings
+    assert [0, -1, 0] not in solve(state.session.problem, max_score=40 ** 2)
+    assert state.session.stats()["gap_connections"] == 0
+
+    panel.controls.max_gap.value = 1
+    assert panel.apply_button.enabled
+    panel.apply_button.native.click()
+    assert state.session.tracker.params.max_gap == 1
+    assert [0, -1, 0] in solve(state.session.problem, max_score=40 ** 2, max_gap=1)
+    # the tracker does not jump yet: the other cell's detection in frame 1 is within reach
+    assert state.track == [1, 0, 1]
+    assert state.session.stats()["gap_connections"] == 0
+
+    _interaction.acceptTrack(widget)  # once it is taken, the jump is available
+    assert state.track == [0, -1, 0]
+    assert state.session.stats()["gap_connections"] == 1
