@@ -98,20 +98,20 @@ class ViterbiTracker:
         return track
 
     def stats(self):
-        """The numbers of the graph, as shown in the widget: its detections;
-        its connections, the links to start and end a track included (the
-        graph's start, end and per-frame helper nodes, and the links between
-        them, are not counted); and how many of those connections jump over
-        frames without a detection (gap_connections)."""
+        """The numbers shown in the widget: the available detections; the
+        connections, i.e. the links between detections in the graph; and how
+        many of those jump over frames without a detection
+        (gap_connections)."""
         if self.graph is None:
             self.build_graph()
-        n_frames = self.problem.detections.n_frames
-        gap_connections = sum(
-            1 for u, v in self.graph.edges()
-            if self.graph.nodes[u]["type"] == "D" and self.graph.nodes[v]["type"] == "D"
-            and self.graph.nodes[v]["time_point"] - self.graph.nodes[u]["time_point"] > 1)
+        connections = gap_connections = 0
+        for u, v in self.graph.edges():
+            if self.graph.nodes[u]["type"] == "D" and self.graph.nodes[v]["type"] == "D":
+                connections += 1
+                if self.graph.nodes[v]["time_point"] - self.graph.nodes[u]["time_point"] > 1:
+                    gap_connections += 1
         return {
-            "detections": self.graph.number_of_nodes() - 2 - 2 * (n_frames - 1),
-            "connections": self.graph.number_of_edges() - 2 * (n_frames - 1),
+            "detections": self.problem.detections.n_active,
+            "connections": connections,
             "gap_connections": gap_connections,
         }

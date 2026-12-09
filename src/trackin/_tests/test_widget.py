@@ -1308,13 +1308,12 @@ def test_tracker_panel_builds_widgets_from_params(qapp):
 def test_distance_slider_applies_on_click(two_cells_widget):
     """A new linking distance is only used once Apply is clicked: at 40 px
     each detection links to both detections of the next frame (8 links), at
-    15 px only to its own cell's (4 links). Connections also count 2 links
-    per detection, to start and end a track there."""
+    15 px only to its own cell's (4 links)."""
     widget = two_cells_widget
     state, panel = widget.state, widget.tracking_settings
     widget.navigator.next_image()
     widget.navigator.next_image()
-    assert state.session.stats()["connections"] == 8 + 2 * 6  # 2 px along each cell, 20 px across
+    assert state.session.stats()["connections"] == 8  # 2 px along each cell, 20 px across
     assert not panel.apply_button.enabled
 
     panel.controls.max_distance.value = 10
@@ -1324,7 +1323,7 @@ def test_distance_slider_applies_on_click(two_cells_widget):
     panel.controls.max_distance.value = 15
     panel.apply_button.native.click()
     assert state.session.tracker.params.max_distance == 15
-    assert state.session.stats()["connections"] == 4 + 2 * 6
+    assert state.session.stats()["connections"] == 4
     assert state.current_frame == 0
     assert not panel.apply_button.enabled
 

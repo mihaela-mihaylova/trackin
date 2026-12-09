@@ -42,7 +42,7 @@
     -1
    ],
    "detections": 80,
-   "connections": 232
+   "connections": 72
   },
   {
    "action": "click",
@@ -88,7 +88,7 @@
     -1
    ],
    "detections": 80,
-   "connections": 232
+   "connections": 72
   },
   {
    "action": "W",
@@ -133,7 +133,7 @@
     -1
    ],
    "detections": 80,
-   "connections": 232
+   "connections": 72
   },
   {
    "action": "D",
@@ -179,7 +179,7 @@
     -1
    ],
    "detections": 79,
-   "connections": 228
+   "connections": 70
   },
   {
    "action": "right-click",
@@ -225,7 +225,7 @@
     -1
    ],
    "detections": 78,
-   "connections": 225
+   "connections": 69
   },
   {
    "action": "add",
@@ -271,7 +271,7 @@
     -1
    ],
    "detections": 79,
-   "connections": 227
+   "connections": 69
   },
   {
    "action": "accept",
@@ -315,7 +315,7 @@
     2
    ],
    "detections": 64,
-   "connections": 183
+   "connections": 55
   },
   {
    "action": "X",
@@ -360,7 +360,7 @@
     -1
    ],
    "detections": 64,
-   "connections": 182
+   "connections": 54
   },
   {
    "action": "Shift-Z",
@@ -405,7 +405,7 @@
     1
    ],
    "detections": 63,
-   "connections": 180
+   "connections": 54
   },
   {
    "action": "accept",
@@ -449,7 +449,7 @@
     -1
    ],
    "detections": 50,
-   "connections": 142
+   "connections": 42
   },
   {
    "action": "accept",
@@ -493,7 +493,7 @@
     2
    ],
    "detections": 38,
-   "connections": 107
+   "connections": 31
   },
   {
    "action": "accept",
@@ -537,7 +537,7 @@
     -1
    ],
    "detections": 26,
-   "connections": 72
+   "connections": 20
   },
   {
    "action": "accept",
@@ -581,7 +581,7 @@
     -1
    ],
    "detections": 16,
-   "connections": 43
+   "connections": 11
   },
   {
    "action": "accept",
@@ -625,7 +625,7 @@
     3
    ],
    "detections": 11,
-   "connections": 28
+   "connections": 6
   },
   {
    "action": "accept",
@@ -669,7 +669,7 @@
     4
    ],
    "detections": 8,
-   "connections": 20
+   "connections": 4
   },
   {
    "action": "accept",
@@ -713,7 +713,7 @@
     0
    ],
    "detections": 5,
-   "connections": 12
+   "connections": 2
   },
   {
    "action": "accept",
@@ -757,7 +757,7 @@
     -1
    ],
    "detections": 2,
-   "connections": 4
+   "connections": 0
   },
   {
    "action": "accept",
@@ -801,7 +801,7 @@
     -1
    ],
    "detections": 1,
-   "connections": 2
+   "connections": 0
   },
   {
    "action": "accept",

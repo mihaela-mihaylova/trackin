@@ -11,7 +11,7 @@
     0
    ],
    "detections": 16,
-   "connections": 50
+   "connections": 18
   },
   {
    "action": "click",
@@ -26,7 +26,7 @@
     0
    ],
    "detections": 16,
-   "connections": 50
+   "connections": 18
   },
   {
    "action": "W",
@@ -40,7 +40,7 @@
     0
    ],
    "detections": 16,
-   "connections": 49
+   "connections": 17
   },
   {
    "action": "D",
@@ -55,7 +55,7 @@
     2
    ],
    "detections": 15,
-   "connections": 45
+   "connections": 15
   },
   {
    "action": "right-click",
@@ -70,7 +70,7 @@
     2
    ],
    "detections": 14,
-   "connections": 42
+   "connections": 14
   },
   {
    "action": "add",
@@ -85,7 +85,7 @@
     2
    ],
    "detections": 15,
-   "connections": 44
+   "connections": 14
   },
   {
    "action": "accept",
@@ -98,7 +98,7 @@
     -1
    ],
    "detections": 11,
-   "connections": 29
+   "connections": 7
   },
   {
    "action": "X",
@@ -112,7 +112,7 @@
     -1
    ],
    "detections": 11,
-   "connections": 28
+   "connections": 6
   },
   {
    "action": "Shift-Z",
@@ -126,7 +126,7 @@
     1
    ],
    "detections": 9,
-   "connections": 23
+   "connections": 5
   },
   {
    "action": "accept",
@@ -139,7 +139,7 @@
     -1
    ],
    "detections": 5,
-   "connections": 12
+   "connections": 2
   },
   {
    "action": "accept",
@@ -152,7 +152,7 @@
     0
    ],
    "detections": 3,
-   "connections": 7
+   "connections": 1
   },
   {
    "action": "accept",
@@ -165,7 +165,7 @@
     -1
    ],
    "detections": 1,
-   "connections": 2
+   "connections": 0
   },
   {
    "action": "accept",
