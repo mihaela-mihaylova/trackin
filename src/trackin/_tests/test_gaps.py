@@ -2,6 +2,7 @@
 allowed, what they weigh, and the tracks that result."""
 
 import copy
+import random
 
 import pandas as pd
 import pytest
@@ -12,6 +13,7 @@ from trackin.core.io import check_and_add_displ_cols
 from trackin.core.problem import TrackingProblem
 from trackin.core.scoring import GAP_BONUS, LinkingParams, link_matrices, track_links
 from trackin.core.session import Session
+from trackin.core.trackers.viterbi import ViterbiTracker
 from trackin.core.tracking import generate_graph
 
 # a linking distance of 30 px, as max_score for the squared score
@@ -218,6 +220,51 @@ def test_link_fixed_across_a_gap_survives_lowering_max_gap():
     tracks = solve(session.problem, max_gap=session.tracker.params.max_gap)
     assert ((1, 0), (3, 0)) in {link for track in tracks for link in track_links(track)}
     check_valid_tracks(session.problem, tracks)
+
+
+def test_w_across_a_missing_detection_with_gaps_off():
+    """With max_gap 0, W on cell A (no detection in frame 2) up to frame 3
+    fixes the link across the empty frame, and the next proposal follows
+    it: cell A's whole track."""
+    session = session_for(make_problem(GAP_ROWS), max_gap=0)
+    session.propose()
+    session.save_segment(CELL_A, upto=3)
+    assert session.problem.fixed_links == {(0, 0): (1, 0), (1, 0): (3, 0)}
+    assert session.proposal == CELL_A
+
+
+@pytest.mark.parametrize("max_gap", [0, 2])
+def test_viterbi_incremental_graph_equals_rebuilt_graph(max_gap):
+    """Viterbi updates its graph on each edit; that must agree with building
+    the graph from scratch from the edited problem."""
+    rng = random.Random(7)
+    rows = [(t, rng.uniform(0, 60), rng.uniform(0, 60)) for t in range(6) for _ in range(5)]
+    problem = make_problem(rows)
+    params = LinkingParams(max_distance=30.0, max_gap=max_gap)
+    tracker = ViterbiTracker(problem, params)
+    tracker.propose_track()
+    for _ in range(40):
+        active = problem.detections.active_ids()
+        op = rng.choice(["add", "remove", "fix", "forbid"])
+        if op == "add":
+            problem.add_detection(rng.randrange(6), rng.uniform(0, 60), rng.uniform(0, 60))
+        elif op == "remove" and active:
+            problem.remove_detections([rng.choice(active)])
+        elif op == "fix" and active:
+            a = rng.choice(active)
+            k = rng.randint(1, 3)  # up to 3 frames ahead, possibly beyond max_gap
+            targets = problem.detections.active_ids(a[0] + k) if a[0] + k < 6 else []
+            if targets:
+                problem.fix_links([(a, rng.choice(targets))])
+        elif op == "forbid" and active:
+            problem.forbid_outgoing(rng.choice(active))
+
+    def edges(G):
+        return {(u, v): round(float(w), 9) for u, v, w in G.edges(data="weight")}
+
+    rebuilt = ViterbiTracker(problem, params)
+    assert set(tracker.graph.nodes) == set(rebuilt.graph.nodes)
+    assert edges(tracker.graph) == edges(rebuilt.graph)
 
 
 def test_no_jump_onto_another_cells_track():
