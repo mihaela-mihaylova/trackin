@@ -90,6 +90,8 @@ class TrackingProblem:
         earlier fixed link into the same target is dropped). Both detections
         must be available, and the target must be in a later frame."""
         links = tuple(links)
+        # the fixed link into each target, looked up by target: target -> source
+        source_into = {b: a for a, b in self.fixed_links.items()}
         dropped = []
         for a, b in links:
             if not (self.detections.is_active(a) and self.detections.is_active(b)):
@@ -97,11 +99,16 @@ class TrackingProblem:
             if b[0] <= a[0]:
                 raise ValueError(f"Cannot fix link {a} -> {b}: target is not in a later frame")
             # an earlier fixed link into b, from another detection, is dropped
-            for old_source, target in list(self.fixed_links.items()):
-                if target == b and old_source != a:
-                    self.fixed_links.pop(old_source)
-                    dropped.append(old_source)
+            old_source = source_into.get(b)
+            if old_source is not None and old_source != a:
+                self.fixed_links.pop(old_source)
+                dropped.append(old_source)
+            # a's own earlier fixed link, if any, no longer goes into its target
+            old_target = self.fixed_links.get(a)
+            if old_target is not None:
+                source_into.pop(old_target, None)
             self.fixed_links[a] = b
+            source_into[b] = a
         # freed: dropped, and not fixed again by a later link of this W
         freed = tuple(d for d in dropped if d not in self.fixed_links)
         if links:
