@@ -165,20 +165,21 @@ def csv_value(value):
         text = '"' + text.replace('"', '""') + '"'
     return text
 
-def write_leftover_file(path, detections, extra_columns):
+def write_leftover_file(path, detections):
     """Write the detections that are still available (not deleted, and not
     used in an accepted track) to the file at `path`: tframe, y, x,
     displ_y, displ_x and the extra columns. Tracking can be continued later
     from this file."""
     with open(path, "w") as f:
-        f.write("tframe,y,x,displ_y,displ_x" + "".join("," + csv_value(c) for c in extra_columns) + "\n")
-        for t, frame in enumerate(detections):
-            for d in frame:
+        f.write("tframe,y,x,displ_y,displ_x"
+                + "".join("," + csv_value(c) for c in detections.extra_columns) + "\n")
+        for t in range(detections.n_frames):
+            for d in detections.frame(t):
                 if d.active:
                     f.write(f"{t},{d.y},{d.x},{d.displ_y},{d.displ_x}"
                             + "".join("," + csv_value(v) for v in d.extra) + "\n")
 
-def append_to_session_file(path, track_no, track, detections, extra_columns):
+def append_to_session_file(path, track_no, track, detections):
     """Append accepted track number `track_no` to the session file at
     `path`: one row per detection (tframe, y, x, displ_y, displ_x, track_no
     and the extra columns), after a header row if the file is new or empty."""
@@ -186,14 +187,14 @@ def append_to_session_file(path, track_no, track, detections, extra_columns):
     with open(path, "a") as f:
         if add_header:
             f.write("tframe,y,x,displ_y,displ_x,track_no"
-                    + "".join("," + csv_value(c) for c in extra_columns) + "\n")
+                    + "".join("," + csv_value(c) for c in detections.extra_columns) + "\n")
         for t, i in enumerate(track):
             if i >= 0:
-                d = detections[t][i]
+                d = detections[(t, i)]
                 f.write(f"{t},{d.y},{d.x},{d.displ_y},{d.displ_x},{track_no}"
                         + "".join("," + csv_value(v) for v in d.extra) + "\n")
 
-def append_to_combined_file(path, track_id, track, detections, extra_columns, combined_extra_columns):
+def append_to_combined_file(path, track_id, track, detections, combined_extra_columns):
     """Append an accepted track to the combined file at `path` (written by
     Add Track File), numbered `track_id`, with the extra columns in the
     combined file's order. A column the detections file doesn't have gets
@@ -201,8 +202,8 @@ def append_to_combined_file(path, track_id, track, detections, extra_columns, co
     with open(path, "a") as f:
         for t, i in enumerate(track):
             if i >= 0:
-                d = detections[t][i]
-                values = dict(zip(extra_columns, d.extra))
+                d = detections[(t, i)]
+                values = dict(zip(detections.extra_columns, d.extra))
                 f.write(f"{t},{d.y},{d.x},{d.displ_y},{d.displ_x},{track_id}"
                         + "".join("," + csv_value(values.get(c, NO_VALUE)) for c in combined_extra_columns) + "\n")
 
@@ -231,7 +232,7 @@ def read_track_file(path):
         raise TrackFileError("The loaded file is empty or only contains a header.")
     return df.astype({c: int for c in TRACKING_COLUMNS})
 
-def tracks_table(tracks, detections, extra_columns, first_track_no=1):
+def tracks_table(tracks, detections, first_track_no=1):
     """The rows of accepted tracks, as in a session file: tframe, y, x,
     displ_y, displ_x, track_no (numbered from first_track_no) and the extra
     columns, whose values are given as the text written in the file."""
@@ -239,11 +240,11 @@ def tracks_table(tracks, detections, extra_columns, first_track_no=1):
     for track_no, track in enumerate(tracks, start=first_track_no):
         for t, i in enumerate(track):
             if i >= 0:
-                d = detections[t][i]
+                d = detections[(t, i)]
                 extras = ["" if v is None or (isinstance(v, float) and math.isnan(v)) else str(v)
                           for v in d.extra]
                 rows.append([t, d.y, d.x, d.displ_y, d.displ_x, track_no, *extras])
-    return pd.DataFrame(rows, columns=TRACKING_COLUMNS + list(extra_columns))
+    return pd.DataFrame(rows, columns=TRACKING_COLUMNS + list(detections.extra_columns))
 
 def combine_tracks(track_df, session_df):
     """The combined file of Add Track File: the loaded track file's tracks,

@@ -11,7 +11,7 @@
     0
    ],
    "detections": 16,
-   "connections": 50
+   "connections": 18
   },
   {
    "action": "W at frame 2",
@@ -24,7 +24,7 @@
     0
    ],
    "detections": 16,
-   "connections": 50
+   "connections": 18
   },
   {
    "action": "click noise at frame 3",
@@ -37,7 +37,7 @@
     0
    ],
    "detections": 16,
-   "connections": 50
+   "connections": 18
   },
   {
    "action": "D at frame 3",
@@ -50,7 +50,7 @@
     0
    ],
    "detections": 15,
-   "connections": 46
+   "connections": 16
   },
   {
    "action": "right-click C at frame 2",
@@ -63,7 +63,7 @@
     0
    ],
    "detections": 14,
-   "connections": 42
+   "connections": 14
   },
   {
    "action": "add at frame 4",
@@ -76,7 +76,7 @@
     0
    ],
    "detections": 15,
-   "connections": 44
+   "connections": 14
   },
   {
    "action": "X at frame 2",
@@ -89,7 +89,7 @@
     -1
    ],
    "detections": 15,
-   "connections": 43
+   "connections": 13
   },
   {
    "action": "accept",
@@ -102,7 +102,7 @@
     2
    ],
    "detections": 12,
-   "connections": 35
+   "connections": 11
   },
   {
    "action": "Shift-Z at frame 3",
@@ -115,7 +115,7 @@
     0
    ],
    "detections": 8,
-   "connections": 22
+   "connections": 6
   },
   {
    "action": "accept",
@@ -128,7 +128,7 @@
     1
    ],
    "detections": 5,
-   "connections": 14
+   "connections": 4
   },
   {
    "action": "accept",
@@ -141,7 +141,7 @@
     2
    ],
    "detections": 3,
-   "connections": 7
+   "connections": 1
   },
   {
    "action": "accept",
@@ -154,7 +154,7 @@
     -1
    ],
    "detections": 1,
-   "connections": 2
+   "connections": 0
   },
   {
    "action": "accept",

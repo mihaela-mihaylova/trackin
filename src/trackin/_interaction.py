@@ -23,11 +23,11 @@ def save_accepted_track(w):
     track_no = len(session.accepted)
     track = session.accepted[-1]
     append_to_session_file(os.path.join(w.state.output_folder, w.state.session_file),
-                           track_no, track, session.detections, session.extra_columns)
+                           track_no, track, session.detections)
     if w.state.max_prior_track_id is not None:
         append_to_combined_file(os.path.join(w.state.output_folder, w.state.combined_file),
                                 w.state.max_prior_track_id + track_no, track,
-                                session.detections, session.extra_columns, w.state.combined_extra_columns)
+                                session.detections, w.state.combined_extra_columns)
 
 def save_leftover_file(w):
     """Write the session's available detections to the leftover file
@@ -35,7 +35,7 @@ def save_leftover_file(w):
     session = w.state.session
     if w.state.leftover_file:
         write_leftover_file(os.path.join(w.state.output_folder, w.state.leftover_file),
-                            session.detections, session.extra_columns)
+                            session.detections)
 
 def use_proposed_track(w):
     """The track being edited becomes a copy of the session's newly
@@ -238,6 +238,7 @@ def saveSegment(w, event=None):
     w.state.current_frame = 0  # Reset to the first frame (frame 0)
     update_image(w)
     w.navigator.image_slider.image_index.value = w.state.current_frame  # Sync the slider value
+    w.refresh_stats()
     # Refocus the widget after handling the event
     w.focus()
 
@@ -258,6 +259,19 @@ def deleteAllConnections(w, event=None):
     update_image(w)
     w.refresh_stats()
     # Refocus the widget after handling the event
+    w.focus()
+
+def unassign_detection(w, event=None):
+    """U: take the current frame's detection off the track being edited,
+    leaving a gap there. The detection itself is kept, and nothing is
+    proposed again; W then fixes the segment across the gap."""
+    t = w.state.current_frame
+    track = w.state.track
+    if not track or t >= len(track) or track[t] < 0:
+        print("No track detection in this frame to take off the track.")
+        return
+    track[t] = -1
+    update_image(w)
     w.focus()
 
 def reset_new_point_flag(w):

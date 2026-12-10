@@ -20,6 +20,7 @@ import pytest
 from trackin._interaction import save_accepted_track, save_leftover_file, use_proposed_track
 from trackin._tests.stand_in_widget import stand_in_widget
 from trackin.core.io import check_and_add_displ_cols, read_detections_csv
+from trackin.core.scoring import LinkingParams
 from trackin.core.session import Session
 from trackin._tests.reference_data import DETECTIONS, N_FRAMES, REFERENCE_DIR, TRACKED_DETECTIONS
 
@@ -32,9 +33,8 @@ def load(w, detections, folder, max_score=1600, score_func="squared"):
     csv_path = folder / "detections.csv"
     detections.to_csv(csv_path, index=False)
     df = check_and_add_displ_cols(read_detections_csv(csv_path))
-    w.state.session = Session.from_dataframe(df, n_frames=N_FRAMES)
-    w.state.session.max_score = max_score
-    w.state.session.score_func = score_func
+    w.state.session = Session.from_dataframe(df, n_frames=N_FRAMES,
+                                             params=LinkingParams.from_max_score(max_score, score_func))
     w.state.output_folder = str(folder)
     w.state.session_file = "session.csv"
     w.state.leftover_file = "leftover.csv"
@@ -45,7 +45,7 @@ def load(w, detections, folder, max_score=1600, score_func="squared"):
 
 def index_at(w, frame, y, x):
     """Which detection in `frame` is at (y, x)."""
-    return next(i for i, d in enumerate(w.state.session.detections[frame]) if (d.y, d.x) == (y, x))
+    return next(i for i, d in enumerate(w.state.session.detections.frame(frame)) if (d.y, d.x) == (y, x))
 
 
 def delete_with_d(w, frame):

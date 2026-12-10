@@ -1,7 +1,7 @@
 import pandas as pd
 import pytest
 
-from trackin.core.detection import Detection
+from trackin.core.detection import Detection, Detections
 from trackin.core.io import TrackFileError, combine_tracks, file_stem, read_track_file, tracks_table
 
 
@@ -56,13 +56,13 @@ def test_tracks_table_numbers_tracks_from_first_track_no():
     first_track_no (e.g. after a loaded track file's highest number). Extra
     values are given as the text written in a file: a missing value is
     empty."""
-    detections = [
+    detections = Detections([
         [Detection(10, 10, extra=(7, "cell_A")), Detection(50, 50, extra=(8, float("nan")))],
         [Detection(12, 12, extra=(7, "cell_A"))],
-    ]
+    ], extra_columns=["label", "note"])
     accepted = [[0, 0], [1, -1]]  # track 1: frames 0 and 1; track 2: frame 0 only
 
-    df = tracks_table(accepted, detections, ["label", "note"], first_track_no=4)
+    df = tracks_table(accepted, detections, first_track_no=4)
 
     assert df.values.tolist() == [
         [0, 10, 10, 0, 0, 4, "7", "cell_A"],

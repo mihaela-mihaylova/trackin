@@ -47,6 +47,7 @@ def show_help():
                 ("W", "Save the current segment (up to the current frame)"),
                 ("Shift+Z", "Delete the current segment (up to the current frame)"),
                 ("X", "Delete all outgoing connections from the current node"),
+                ("U", "Take the current frame's detection off the track, leaving a gap (the detection stays)"),
             ],
         )
         + "</div>"

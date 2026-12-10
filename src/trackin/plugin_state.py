@@ -29,7 +29,7 @@ class PluginState:
         """A detections file has been loaded: the session has its detections.
         Worked out rather than stored, so it can't still say yes after new
         images cleared the session."""
-        return bool(self.session.detections)
+        return self.session.detections.n_frames > 0
 
     def clear_files(self):
         """No output files: the state before a detections file is loaded.

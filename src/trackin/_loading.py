@@ -140,7 +140,10 @@ def open_detections(w, csv_path):
         w.clear_detections_and_tracks()
 
     csv_data = check_and_add_displ_cols(new_csv_data)
-    w.state.session = Session.from_dataframe(csv_data, n_frames=len(w.state.images))
+    # tracked with the settings shown in the widget
+    w.state.session = Session.from_dataframe(csv_data, n_frames=len(w.state.images),
+                                             params=w.tracking_settings.selection())
+    w.settings_changed()
 
     csv_filename = file_stem(csv_path)
     # generate the current timestamp
@@ -154,8 +157,7 @@ def open_detections(w, csv_path):
     with open(os.path.join(w.state.output_folder, w.state.session_file), "w") as f:
         f.write("")
     # Build the graph and propose the first track
-    if w.state.session.graph is None:
-        show_info("Building graph...")
+    show_info("Building graph...")
     show_messages(w.state.session.propose())
     use_proposed_track(w)
 
@@ -204,7 +206,7 @@ def open_track_file(w, csv_path):
         session = w.state.session
         # this session's accepted tracks, numbered after the track file's
         session_df = tracks_table(session.accepted, session.detections,
-                                  session.extra_columns, first_track_no=max_track_no + 1)
+                                  first_track_no=max_track_no + 1)
         combined_df, combined_extra_columns = combine_tracks(track_df, session_df)
         combined_df.to_csv(os.path.join(w.state.output_folder, upd_track_file), index=False)
         if session.accepted:

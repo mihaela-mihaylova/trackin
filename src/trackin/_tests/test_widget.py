@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 import pytest
+from magicgui.widgets import FloatSlider
 
 import numpy as np
 import pandas as pd
@@ -12,14 +13,17 @@ import trackin._loading as _loading
 import trackin._navigation as _navigation
 import trackin.core.io as core_io
 import trackin._widget as widget
-from trackin.core.detection import Detection
+from trackin.core.detection import Detection, Detections
+from trackin.core.problem import TrackingProblem
+from trackin.core.scoring import LinkingParams
 from trackin.core.session import Session
+from trackin._settings import TrackingSettings
 from trackin._loading import add_white_border
 from trackin.core.io import check_and_add_displ_cols, generate_upd_track_filename, write_leftover_file
 from trackin.plugin_state import PluginState
 from trackin._viewer_setup import initialize_viewer
-from trackin.core.tracking import generate_graph
 from trackin._tests.stand_in_widget import stand_in_widget
+from trackin._tests.test_gaps import solve
 
 
 # two cells over three frames
@@ -91,12 +95,12 @@ def test_session_from_dataframe_keeps_empty_frames():
     )
     data = Session.from_dataframe(df, n_frames=5).detections
 
-    assert len(data) == 5  # one entry per image
-    assert data[0] == [Detection(10, 11)]
-    assert data[1] == [Detection(20, 22), Detection(21, 23)]
-    assert data[2] == []  # empty frame stays empty instead of shifting
-    assert data[3] == [Detection(30, 33)]
-    assert data[4] == []
+    assert data.n_frames == 5  # one entry per image
+    assert data.frame(0) == [Detection(10, 11)]
+    assert data.frame(1) == [Detection(20, 22), Detection(21, 23)]
+    assert data.frame(2) == []  # empty frame stays empty instead of shifting
+    assert data.frame(3) == [Detection(30, 33)]
+    assert data.frame(4) == []
 
 
 def test_check_image_numbering_accepts_consecutive_names():
@@ -194,11 +198,11 @@ def test_add_white_border_rgb():
 
 
 def test_write_leftover_file(tmp_path):
-    data = [
+    data = Detections([
         [Detection(10, 20, 1, -1), Detection(50, 60, active=False)],  # frame 0: one real, one deleted
         [Detection(30, 40, 0, 2)],  # frame 1: one real
-    ]
-    write_leftover_file(tmp_path / "out.csv", data, [])
+    ])
+    write_leftover_file(tmp_path / "out.csv", data)
 
     lines = (tmp_path / "out.csv").read_text().splitlines()
 
@@ -212,7 +216,7 @@ def test_write_leftover_file(tmp_path):
 
 
 def test_write_leftover_file_empty_data_writes_header_only(tmp_path):
-    write_leftover_file(tmp_path / "out.csv", [], [])
+    write_leftover_file(tmp_path / "out.csv", Detections())
 
     lines = (tmp_path / "out.csv").read_text().splitlines()
 
@@ -248,9 +252,9 @@ class _FakeViewer:
         self.layers = {}
 
 
-def test_refresh_stats_shows_the_counts_only_when_there_is_a_graph(qapp):
-    """The widget's Detections and Connections counts are hidden while
-    there is no graph, and show the session's numbers once there is one."""
+def test_refresh_stats_shows_the_counts_only_when_detections_are_loaded(qapp):
+    """The widget's Detections and Connections counts are hidden while no
+    detections are loaded, and show the session's numbers once they are."""
     parent = widget.QWidget()  # never shown, so the labels open no window
     stand_in = SimpleNamespace(state=PluginState(),
                                dets_label=widget.QLabel(parent), conns_label=widget.QLabel(parent))
@@ -258,9 +262,7 @@ def test_refresh_stats_shows_the_counts_only_when_there_is_a_graph(qapp):
     widget.TrackinWidget.refresh_stats(stand_in)
     assert stand_in.dets_label.isHidden() and stand_in.conns_label.isHidden()
 
-    stand_in.state.session.detections = [[Detection(10, 10)], [Detection(12, 12)]]
-    stand_in.state.session.graph = generate_graph(
-        stand_in.state.session.detections, max_score=1600, score_func="squared", tracked=False)
+    stand_in.state.session = Session(TrackingProblem(Detections([[Detection(10, 10)], [Detection(12, 12)]])))
     counts = stand_in.state.session.stats()
 
     widget.TrackinWidget.refresh_stats(stand_in)
@@ -281,11 +283,10 @@ def test_clear_detections_and_tracks_resets_plugin_state_and_ui():
 
     # Seed state as if a full session (images, detections, and a loaded
     # track file) had already happened for the *previous* dataset
-    w.state.session.detections = [[(1, 2, 0, 0)]]
+    w.state.session = Session(TrackingProblem(Detections([[Detection(1, 2, prior_track=7)]], has_prior_tracks=True)))
+    w.state.session.tracker.propose_track()  # build any cached state before the edit
     w.state.track = [0]
-    w.state.session.has_prior_tracks = True
     w.state.max_prior_track_id = 7
-    w.state.session.graph = object()  # value doesn't matter, only that it's reset to None
     w.state.session.accepted = [[0], [0], [0]]  # three tracks accepted before
     w.state.session_file = "track_session_old_20250101_000000.csv"
     w.state.leftover_file = "upd_old_20250101_000000.csv"
@@ -297,11 +298,11 @@ def test_clear_detections_and_tracks_resets_plugin_state_and_ui():
 
     w.clear_detections_and_tracks()
 
-    assert w.state.session.detections == []
+    assert w.state.session.detections.n_frames == 0
     assert w.state.track == []
-    assert w.state.session.has_prior_tracks is False
+    assert w.state.session.detections.has_prior_tracks is False
     assert w.state.max_prior_track_id is None
-    assert w.state.session.graph is None
+    assert w.state.session.tracker._graph is None  # a fresh session
     assert w.state.session.accepted == []
     assert w.state.session_file == ''
     assert w.state.leftover_file == ''
@@ -707,25 +708,25 @@ def test_session_from_dataframe_stores_extra_values():
     session = Session.from_dataframe(df, n_frames=3)
     data = session.detections
 
-    assert session.extra_columns == ["label", "area"]
-    assert session.has_prior_tracks is False
-    assert data[0] == [Detection(10, 20, extra=("cell_A", 350.5))]
-    assert type(data[0][0].y) is int  # not turned into a decimal or text
-    assert data[1] == []  # empty frame
-    assert data[2] == [Detection(30, 40, extra=("cell_B", 410.0))]
+    assert data.extra_columns == ["label", "area"]
+    assert data.has_prior_tracks is False
+    assert data.frame(0) == [Detection(10, 20, extra=("cell_A", 350.5))]
+    assert type(data[(0, 0)].y) is int  # not turned into a decimal or text
+    assert data.frame(1) == []  # empty frame
+    assert data.frame(2) == [Detection(30, 40, extra=("cell_B", 410.0))]
 
 
 def test_write_leftover_file_writes_extra_columns(tmp_path):
     """The leftover file has the extra columns after the standard ones. A
     value containing a comma is put in quotes so it stays one cell, a missing
     value is left blank, and a deleted detection is still left out."""
-    data = [
+    data = Detections([
         # frame 0: one real, one deleted
         [Detection(10, 20, extra=(7, "cell_A")), Detection(50, 60, active=False, extra=(8, "x, y"))],
         [Detection(30, 40, extra=(9, float("nan")))],
-    ]
+    ], extra_columns=["label", "note"])
 
-    write_leftover_file(tmp_path / "out.csv", data, ["label", "note"])
+    write_leftover_file(tmp_path / "out.csv", data)
 
     lines = (tmp_path / "out.csv").read_text().splitlines()
     assert lines == [
@@ -741,19 +742,16 @@ def test_accept_track_writes_extra_columns(tmp_path):
     detections' extra values into the leftover file. A value containing a
     comma is put in quotes."""
     w = stand_in_widget()
-    w.state.session.has_prior_tracks = False
-    w.state.session.detections = [
+    w.state.session = Session(TrackingProblem(Detections([
         [Detection(10, 10, extra=(7, "cell_A")), Detection(50, 50, extra=(8, "x, y"))],
         [Detection(12, 12, extra=(9, float("nan")))],
-    ]
-    w.state.session.extra_columns = ["label", "note"]
+    ], extra_columns=["label", "note"])))
+    w.state.session.tracker.propose_track()  # build any cached state before the edit
     w.state.track = [0, 0]  # first detection of frame 0, then of frame 1
     w.state.max_prior_track_id = None
     w.state.output_folder = str(tmp_path)
     w.state.session_file = "session.csv"
     w.state.leftover_file = "leftover.csv"
-    w.state.session.graph = generate_graph(
-        w.state.session.detections, max_score=1600, score_func="squared", tracked=False)
 
     w.state.session.accept_track(w.state.track)
     _interaction.save_accepted_track(w)
@@ -775,15 +773,13 @@ def test_add_detection_gets_no_value_in_extra_columns(tmp_path):
     file, so it gets -1 (NO_VALUE) in every extra column, in memory and in
     the leftover file."""
     w = stand_in_widget()
-    w.state.session.has_prior_tracks = False
-    w.state.session.detections = [[Detection(10, 10, extra=(7,))], [Detection(20, 20, extra=(8,))]]
-    w.state.session.extra_columns = ["label"]
+    w.state.session = Session(TrackingProblem(Detections(
+        [[Detection(10, 10, extra=(7,))], [Detection(20, 20, extra=(8,))]], extra_columns=["label"])))
+    w.state.session.tracker.propose_track()  # build any cached state before the edit
     w.state.track = [0, 0]
     w.state.current_frame = 0
     w.state.output_folder = str(tmp_path)
     w.state.leftover_file = "leftover.csv"
-    w.state.session.graph = generate_graph(
-        w.state.session.detections, max_score=1600, score_func="squared", tracked=False)
     w.state.images = [np.zeros((50, 50)), np.zeros((50, 50))]
     w.state.new_point_added = False
 
@@ -799,7 +795,7 @@ def test_add_detection_gets_no_value_in_extra_columns(tmp_path):
 
     _interaction.add_detection(w, layer, event)
 
-    added = w.state.session.detections[0][1]
+    added = w.state.session.detections[(0, 1)]
     assert added.extra == (-1,)
     assert added.added is True
     assert (tmp_path / "leftover.csv").read_text().splitlines() == [
@@ -911,9 +907,10 @@ def test_accept_track_writes_combined_file_in_its_column_order(tmp_path):
         "0,5,5,0,0,3,4,good,-1\n"
     )
     w = stand_in_widget()
-    w.state.session.has_prior_tracks = False
-    w.state.session.detections = [[Detection(10, 10, extra=(7, "cell_A"))], [Detection(12, 12, extra=(8, "cell_A"))]]
-    w.state.session.extra_columns = ["label", "note"]
+    w.state.session = Session(TrackingProblem(Detections(
+        [[Detection(10, 10, extra=(7, "cell_A"))], [Detection(12, 12, extra=(8, "cell_A"))]],
+        extra_columns=["label", "note"])))
+    w.state.session.tracker.propose_track()  # build any cached state before the edit
     w.state.combined_extra_columns = ["label", "quality", "note"]
     w.state.track = [0, 0]
     w.state.max_prior_track_id = 3
@@ -921,8 +918,6 @@ def test_accept_track_writes_combined_file_in_its_column_order(tmp_path):
     w.state.session_file = "session.csv"
     w.state.leftover_file = "leftover.csv"
     w.state.combined_file = "combined.csv"
-    w.state.session.graph = generate_graph(
-        w.state.session.detections, max_score=1600, score_func="squared", tracked=False)
 
     w.state.session.accept_track(w.state.track)
     _interaction.save_accepted_track(w)
@@ -1030,9 +1025,9 @@ def test_session_from_dataframe_with_track_no_has_prior_tracks():
 
     session = Session.from_dataframe(df, n_frames=2)
 
-    assert session.has_prior_tracks is True
-    assert session.detections[0][0].prior_track == 7
-    assert session.extra_columns == []
+    assert session.detections.has_prior_tracks is True
+    assert session.detections[(0, 0)].prior_track == 7
+    assert session.detections.extra_columns == []
 
 
 def test_accept_and_delete_segment_write_the_leftover_file(tmp_path):
@@ -1050,6 +1045,56 @@ def test_accept_and_delete_segment_write_the_leftover_file(tmp_path):
     w.state.current_frame = 1
     _interaction.deleteSegment(w)  # Shift-Z
     assert leftover.read_text().splitlines() == ["tframe,y,x,displ_y,displ_x"]
+
+
+def test_save_segment_refreshes_the_counts(tmp_path):
+    """W removes links (each detection of the segment keeps only its link
+    to the next one), so the plugin refreshes the widget's counts after it,
+    as after the other actions."""
+    w = load_dataset(tmp_path, "tframe,y,x\n0,10,10\n0,50,50\n1,12,12\n1,52,52\n", n_frames=2)
+    refreshed = []
+    w.refresh_stats = lambda: refreshed.append(True)
+
+    w.state.track = [0, 0]
+    w.state.current_frame = 1
+    _interaction.saveSegment(w)  # W
+
+    assert refreshed
+
+
+def test_u_takes_detection_off_track_and_w_fixes_across_the_gap(loaded_widget):
+    """U takes frame 1's detection off the track, leaving -1; the detection
+    stays available and is no longer drawn as the track's. W on frame 2 then
+    fixes the link from frame 0 straight to frame 2."""
+    widget = loaded_widget
+    state = widget.state
+    track = list(state.track)
+    widget.navigator.next_image()
+    _interaction.unassign_detection(widget)
+    assert state.track == [track[0], -1, track[2]]
+    assert state.session.detections[(1, track[1])].active  # only off the track
+    assert len(widget.viewer.layers["track_point"].data) == 0
+
+    widget.navigator.next_image()
+    _interaction.saveSegment(widget)
+    assert state.session.problem.fixed_links == {(0, track[0]): (2, track[2])}
+
+
+def test_u_on_a_frame_without_a_track_detection_changes_nothing(loaded_widget):
+    """U on a frame where the track already has no detection (-1) leaves
+    the track as it is."""
+    widget = loaded_widget
+    widget.navigator.next_image()
+    _interaction.unassign_detection(widget)
+    before = list(widget.state.track)
+    _interaction.unassign_detection(widget)
+    assert widget.state.track == before
+
+
+def test_u_key_is_bound():
+    """Setting up the viewer binds U to taking the detection off the track."""
+    viewer, w1, w2 = _two_widgets_on_one_viewer()
+    assert any(str(k) == "U" for k in viewer.keymap)
 
 
 def test_accept_writes_the_session_and_combined_files(tmp_path):
@@ -1097,7 +1142,8 @@ def test_open_detections_starts_a_tracking_session(tmp_path):
     _loading.open_detections(w, str(detections_file))
 
     assert w.state.csv_loaded
-    assert [len(frame) for frame in w.state.session.detections] == [1, 1]
+    detections = w.state.session.detections
+    assert [len(detections.frame(t)) for t in range(detections.n_frames)] == [1, 1]
     assert w.state.track == [0, 0]
     assert w.state.output_folder == str(tmp_path)
     assert w.state.session_file.startswith("track_session_detections_")
@@ -1197,3 +1243,174 @@ def test_add_track_file_is_refused_after_new_images(tmp_path, monkeypatch, loade
     assert messages == ["Load Images and Detections First."]
     assert dialogs == []
     assert w.state.combined_file == ""
+
+
+# -- the tracking settings -------------------------------------------------------
+
+# a cell at x = 100, 110, (missing), 130, 140, moving 10 px per frame
+GAP_CSV = "tframe,y,x,displ_y,displ_x\n0,50,100,0,10\n1,50,110,0,10\n3,50,130,0,10\n4,50,140,0,10\n"
+
+
+def gap_frames():
+    """The detections of GAP_CSV, frame by frame."""
+    return [[Detection(50, x, 0, 10)] for x in (100, 110)] + [[]] \
+        + [[Detection(50, x, 0, 10)] for x in (130, 140)]
+
+
+def load_gap_cell(w, tmp_path):
+    """Load the images and GAP_CSV into the stand-in widget w."""
+    images_folder, detections_file = write_dataset(tmp_path, GAP_CSV, n_frames=5)
+    _loading.open_images_folder(w, str(images_folder))
+    _loading.open_detections(w, str(detections_file))
+
+
+def test_settings_controls_are_built_from_linking_params(qapp):
+    """One control per setting, with its label, range and default: a slider
+    for the linking distance (1-200 px), a number box for frames skipped
+    (0-10), and a choice of score; they give back the default settings,
+    and Apply starts off."""
+    settings = TrackingSettings(on_change=lambda: None, on_apply=lambda: None)
+    distance, gap, score = settings.controls
+    assert (distance.name, distance.label) == ("max_distance", "max linking distance (px)")
+    assert (distance.min, distance.max, distance.value) == (1, 200, 40)
+    assert (gap.name, gap.label) == ("max_gap", "max frames skipped")
+    assert (gap.min, gap.max, gap.value) == (0, 10, 0)
+    assert (score.name, score.label, score.value) == ("score_func", "score", "squared")
+    assert settings.selection() == LinkingParams()
+    assert not settings.apply_button.enabled
+
+
+def test_apply_is_on_only_when_loaded_settings_differ(tmp_path):
+    """Apply is off before detections are loaded, and a setting chosen then
+    is used when they are; after loading, Apply turns on when a setting
+    differs from the one in use, and off again when it is set back."""
+    w = stand_in_widget(ViewerModel())
+    controls, apply = w.tracking_settings.controls, w.tracking_settings.apply_button
+    controls.max_gap.value = 1
+    assert not apply.enabled
+    load_gap_cell(w, tmp_path)
+    assert w.state.session.tracker.params.max_gap == 1
+    assert not apply.enabled
+    controls.max_gap.value = 0
+    assert apply.enabled
+    controls.max_gap.value = 1
+    assert not apply.enabled
+
+
+def test_apply_with_frames_skipped_bridges_a_missing_detection(tmp_path):
+    """After loading the cell missing in frame 2, its track is not bridged;
+    with max frames skipped 1 and Apply, it is one track with -1 in frame 2,
+    shown from frame 0, and Apply is off again."""
+    w = stand_in_widget(ViewerModel())
+    load_gap_cell(w, tmp_path)
+    assert w.state.track != [0, 0, -1, 0, 0]
+    w.state.current_frame = 3
+    w.tracking_settings.controls.max_gap.value = 1
+    w.tracking_settings.apply_button.native.click()
+    assert w.state.track == [0, 0, -1, 0, 0]
+    assert w.state.current_frame == 0
+    assert not w.tracking_settings.apply_button.enabled
+
+
+def test_connections_show_how_many_jump_across_gaps(qapp):
+    """The Connections count says how many of the connections jump over a
+    frame without a detection, and says nothing when none do."""
+    parent = widget.QWidget()  # never shown, so the labels open no window
+    stand_in = SimpleNamespace(dets_label=widget.QLabel(parent), conns_label=widget.QLabel(parent))
+    for max_gap, ending in ((0, ""), (1, " (1 across gaps)")):
+        stand_in.state = PluginState()
+        stand_in.state.session = Session(TrackingProblem(Detections(gap_frames())), max_gap=max_gap)
+        connections = stand_in.state.session.stats()["connections"]
+        widget.TrackinWidget.refresh_stats(stand_in)
+        assert stand_in.conns_label.text() == f"Connections: {connections}{ending}"
+
+
+# Two cells 20 px apart (y = 10 and 30), moving 2 px per frame, over 3 frames
+TWO_CELLS_CSV = "tframe,y,x\n0,10,10\n0,30,10\n1,10,12\n1,30,12\n2,10,14\n2,30,14\n"
+
+
+@pytest.fixture
+def two_cells_widget(tmp_path):
+    """A stand-in widget with the images and TWO_CELLS_CSV loaded."""
+    w = stand_in_widget(ViewerModel())
+    images_folder, detections_file = write_dataset(tmp_path, TWO_CELLS_CSV, n_frames=3)
+    _loading.open_images_folder(w, str(images_folder))
+    _loading.open_detections(w, str(detections_file))
+    return w
+
+
+def test_tracker_panel_builds_widgets_from_params(qapp):
+    """The controls are built from the settings: a slider for the linking
+    distance with its label and range, whose value the settings follow;
+    nothing to apply to before detections are loaded."""
+    w = stand_in_widget(ViewerModel())
+    panel = w.tracking_settings
+    assert [x.name for x in panel.controls] == ["max_distance", "max_gap", "score_func"]
+    slider = panel.controls.max_distance
+    assert isinstance(slider, FloatSlider)
+    assert slider.label == "max linking distance (px)"
+    assert (slider.min, slider.max, slider.value) == (1.0, 200.0, 40.0)
+    slider.value = 25
+    assert panel.selection().max_distance == 25
+    assert not panel.apply_button.enabled  # nothing to apply to before detections are loaded
+
+
+def test_distance_slider_applies_on_click(two_cells_widget):
+    """A new linking distance is only used once Apply is clicked: at 40 px
+    each detection links to both detections of the next frame (8 links), at
+    15 px only to its own cell's (4 links)."""
+    widget = two_cells_widget
+    state, panel = widget.state, widget.tracking_settings
+    widget.navigator.next_image()
+    widget.navigator.next_image()
+    assert state.session.stats()["connections"] == 8  # 2 px along each cell, 20 px across
+    assert not panel.apply_button.enabled
+
+    panel.controls.max_distance.value = 10
+    assert state.session.tracker.params.max_distance == 40  # only applied on click
+    assert panel.apply_button.enabled
+
+    panel.controls.max_distance.value = 15
+    panel.apply_button.native.click()
+    assert state.session.tracker.params.max_distance == 15
+    assert state.session.stats()["connections"] == 4
+    assert state.current_frame == 0
+    assert not panel.apply_button.enabled
+
+
+def test_unchanged_parameters_keep_the_edited_track(two_cells_widget):
+    """Applying the settings in use changes nothing: the track as clicked
+    by the user is kept."""
+    widget = two_cells_widget
+    state = widget.state
+    state.track[1] = 1 - state.track[1]
+    edited = list(state.track)
+    widget.apply_settings()
+    assert state.track == edited
+
+
+def test_applying_max_gap_bridges_a_missing_detection(two_cells_widget, tmp_path):
+    """With max frames skipped 1, the cell at y = 10, missing in frame 1,
+    can be one track. The other cell's detection in frame 1 is within reach,
+    so the tracker does not jump yet; once that cell's track is accepted,
+    the jump is taken."""
+    widget = two_cells_widget
+    gap_csv = tmp_path / "gap.csv"
+    gap_csv.write_text("tframe,y,x\n0,10,10\n0,30,10\n1,30,12\n2,10,14\n2,30,14\n")  # y=10 missing in frame 1
+    _loading.open_detections(widget, str(gap_csv))
+    state, panel = widget.state, widget.tracking_settings
+    assert [0, -1, 0] not in solve(state.session.problem, max_score=40 ** 2)
+    assert state.session.stats()["gap_connections"] == 0
+
+    panel.controls.max_gap.value = 1
+    assert panel.apply_button.enabled
+    panel.apply_button.native.click()
+    assert state.session.tracker.params.max_gap == 1
+    assert [0, -1, 0] in solve(state.session.problem, max_score=40 ** 2, max_gap=1)
+    # the tracker does not jump yet: the other cell's detection in frame 1 is within reach
+    assert state.track == [1, 0, 1]
+    assert state.session.stats()["gap_connections"] == 0
+
+    _interaction.acceptTrack(widget)  # once it is taken, the jump is available
+    assert state.track == [0, -1, 0]
+    assert state.session.stats()["gap_connections"] == 1
