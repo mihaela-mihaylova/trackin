@@ -238,6 +238,7 @@ def saveSegment(w, event=None):
     w.state.current_frame = 0  # Reset to the first frame (frame 0)
     update_image(w)
     w.navigator.image_slider.image_index.value = w.state.current_frame  # Sync the slider value
+    w.refresh_stats()
     # Refocus the widget after handling the event
     w.focus()
 

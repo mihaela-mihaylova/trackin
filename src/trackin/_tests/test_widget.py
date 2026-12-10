@@ -1047,6 +1047,21 @@ def test_accept_and_delete_segment_write_the_leftover_file(tmp_path):
     assert leftover.read_text().splitlines() == ["tframe,y,x,displ_y,displ_x"]
 
 
+def test_save_segment_refreshes_the_counts(tmp_path):
+    """W removes links (each detection of the segment keeps only its link
+    to the next one), so the plugin refreshes the widget's counts after it,
+    as after the other actions."""
+    w = load_dataset(tmp_path, "tframe,y,x\n0,10,10\n0,50,50\n1,12,12\n1,52,52\n", n_frames=2)
+    refreshed = []
+    w.refresh_stats = lambda: refreshed.append(True)
+
+    w.state.track = [0, 0]
+    w.state.current_frame = 1
+    _interaction.saveSegment(w)  # W
+
+    assert refreshed
+
+
 def test_accept_writes_the_session_and_combined_files(tmp_path):
     """The session no longer writes files itself: after Shift-Q, the plugin
     appends the accepted track to the session file (numbered 1, 2, ...) and,
