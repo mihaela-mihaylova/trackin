@@ -21,6 +21,23 @@ def test_fix_links_records_each_link_by_its_source():
     assert problem.fixed_links == {(0, 0): (1, 1), (1, 0): (2, 0)}
 
 
+def test_a_new_fixed_link_into_a_target_drops_the_old_one():
+    """W into a detection that already has a fixed link from another one:
+    the old link is dropped and its source is reported as freed. A source
+    dropped and fixed again by the same W is not freed."""
+    problem = three_frames()
+    messages = []
+    problem.subscribe(messages.append)
+    problem.fix_links([((1, 0), (2, 0))])
+    problem.fix_links([((1, 1), (2, 0))])
+    assert problem.fixed_links == {(1, 1): (2, 0)}
+    assert messages[-1].freed == ((1, 0),)
+    # (1, 1) is dropped by the first link, then fixed again by the second
+    problem.fix_links([((0, 0), (2, 0)), ((1, 1), (2, 1))])
+    assert problem.fixed_links == {(0, 0): (2, 0), (1, 1): (2, 1)}
+    assert messages[-1].freed == ()
+
+
 def test_fix_links_refuses_removed_detections_and_links_back_in_time():
     """A link can only be fixed between available detections, and only
     forward in time."""

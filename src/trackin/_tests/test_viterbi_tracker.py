@@ -48,6 +48,32 @@ def test_a_fixed_link_is_the_only_link_out_of_its_source():
     assert tracker.graph.edges["D_0_0", "D_1_1"]["weight"] == 0
 
 
+def test_a_detection_freed_by_a_new_fixed_link_gets_its_links_back():
+    """W from (0, 0) to (1, 0), then W from (0, 1) to (1, 0): (0, 0) is
+    freed and gets its normal links out back in the patched graph, as in a
+    graph built afresh."""
+    problem = TrackingProblem(Detections([[Detection(0, 0), Detection(0, 20)],
+                                          [Detection(0, 5), Detection(0, 25)]]))
+    tracker = ViterbiTracker(problem)
+    tracker.propose_track()  # build any cached state before the edit
+    problem.fix_links([((0, 0), (1, 0))])
+    problem.fix_links([((0, 1), (1, 0))])
+    assert sorted(tracker.graph.successors("D_0_0")) == ["D_1_0", "D_1_1", "X_1"]
+    assert_patched_graph_is_like_a_fresh_one(tracker, "after the second W")
+
+
+def test_redoing_w_from_another_detection_is_followed():
+    """A W from the wrong detection (0, 1) into (1, 0), then the W from the
+    right one (0, 0): only the new W is kept, and the proposal follows it."""
+    session = Session(TrackingProblem(Detections([[Detection(0, 0), Detection(0, 30)],
+                                                  [Detection(0, 2)]])))
+    session.propose()
+    session.save_segment([1, 0], 1)
+    session.save_segment([0, 0], 1)
+    assert session.problem.fixed_links == {(0, 0): (1, 0)}
+    assert session.proposal == [0, 0]
+
+
 def test_a_forbidden_detection_keeps_only_its_end_link():
     """After 'nothing may leave', the detection has no links to detections
     left, only the one ending the track there."""

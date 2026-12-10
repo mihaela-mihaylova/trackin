@@ -4,8 +4,10 @@ the graph when asked, and keeps it up to date with the problem's messages."""
 
 import dataclasses
 
+import numpy as np
+
 from ..problem import DetectionAdded, DetectionsRemoved, LinksFixed, OutgoingForbidden
-from ..scoring import LinkingParams
+from ..scoring import LinkingParams, link_matrices
 from ..tracking import add_node_with_dummy_edges, generate_graph, generate_track, remove_all_successors
 
 
@@ -68,6 +70,10 @@ class ViterbiTracker:
             for det in message.dets:
                 self.graph.remove_node(node_name(det))
         elif isinstance(message, LinksFixed):
+            # detections that lost their fixed link (another W now goes into
+            # its target): their links out are the normal ones again
+            for det in message.freed:
+                self._relink(det)
             for a, b in message.links:
                 n1, n2 = node_name(a), node_name(b)
                 # Only remove D-D edges, not D-X edges
@@ -90,6 +96,20 @@ class ViterbiTracker:
                                       highest_frame_id=self.problem.detections.n_frames-1,
                                       max_score=self.params.max_score)
             print(f'Added node {node_name(message.det)}.')
+
+    def _relink(self, det):
+        """Give `det` its normal links out again: remove its links to other
+        detections, and add those link_matrices allows from its frame (with
+        gaps off: to the next frame only)."""
+        t, i = det
+        name = node_name(det)
+        self.graph.remove_edges_from([(name, s) for s in list(self.graph.successors(name))
+                                      if self.graph.nodes[s]["type"] == "D"])
+        if t + 1 < self.problem.detections.n_frames:
+            _, allowed, weight = link_matrices(self.problem, t, self.params.max_score,
+                                               self.params.score_func)
+            for j in np.nonzero(allowed[i])[0]:
+                self.graph.add_edge(name, f"D_{t + 1}_{j}", weight=weight[i, j].item())
 
     def propose_track(self):
         """The next track (the cheapest path): the detection's index in each

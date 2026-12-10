@@ -26,8 +26,11 @@ class DetectionsRemoved:
 @dataclass(frozen=True)
 class LinksFixed:
     """Each (source, target) link is now the only link allowed out of its
-    source, in this order."""
+    source, in this order. `freed`: the detections whose fixed link was
+    dropped because a new link goes into the same target; they have no
+    fixed link any more."""
     links: tuple
+    freed: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -83,17 +86,26 @@ class TrackingProblem:
 
     def fix_links(self, links):
         """Fix each (source, target) link: it becomes the only link allowed
-        out of its source. Both detections must be available, and the
-        target must be in a later frame."""
+        out of its source, and the only fixed link into its target (an
+        earlier fixed link into the same target is dropped). Both detections
+        must be available, and the target must be in a later frame."""
         links = tuple(links)
+        dropped = []
         for a, b in links:
             if not (self.detections.is_active(a) and self.detections.is_active(b)):
                 raise ValueError(f"Cannot fix link {a} -> {b}: detection not available")
             if b[0] <= a[0]:
                 raise ValueError(f"Cannot fix link {a} -> {b}: target is not in a later frame")
+            # an earlier fixed link into b, from another detection, is dropped
+            for old_source, target in list(self.fixed_links.items()):
+                if target == b and old_source != a:
+                    self.fixed_links.pop(old_source)
+                    dropped.append(old_source)
             self.fixed_links[a] = b
+        # freed: dropped, and not fixed again by a later link of this W
+        freed = tuple(d for d in dropped if d not in self.fixed_links)
         if links:
-            self._send(LinksFixed(links))
+            self._send(LinksFixed(links, freed))
 
     def forbid_outgoing(self, det):
         """End the track at `det`: no link may leave it, so its fixed link,
