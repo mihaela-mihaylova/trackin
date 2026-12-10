@@ -284,7 +284,7 @@ def test_clear_detections_and_tracks_resets_plugin_state_and_ui():
     # Seed state as if a full session (images, detections, and a loaded
     # track file) had already happened for the *previous* dataset
     w.state.session = Session(TrackingProblem(Detections([[Detection(1, 2, prior_track=7)]], has_prior_tracks=True)))
-    w.state.session.tracker.build_graph()
+    w.state.session.tracker.propose_track()  # build any cached state before the edit
     w.state.track = [0]
     w.state.max_prior_track_id = 7
     w.state.session.accepted = [[0], [0], [0]]  # three tracks accepted before
@@ -302,7 +302,7 @@ def test_clear_detections_and_tracks_resets_plugin_state_and_ui():
     assert w.state.track == []
     assert w.state.session.detections.has_prior_tracks is False
     assert w.state.max_prior_track_id is None
-    assert w.state.session.tracker.graph is None  # a fresh session
+    assert w.state.session.tracker._graph is None  # a fresh session
     assert w.state.session.accepted == []
     assert w.state.session_file == ''
     assert w.state.leftover_file == ''
@@ -746,7 +746,7 @@ def test_accept_track_writes_extra_columns(tmp_path):
         [Detection(10, 10, extra=(7, "cell_A")), Detection(50, 50, extra=(8, "x, y"))],
         [Detection(12, 12, extra=(9, float("nan")))],
     ], extra_columns=["label", "note"])))
-    w.state.session.tracker.build_graph()
+    w.state.session.tracker.propose_track()  # build any cached state before the edit
     w.state.track = [0, 0]  # first detection of frame 0, then of frame 1
     w.state.max_prior_track_id = None
     w.state.output_folder = str(tmp_path)
@@ -775,7 +775,7 @@ def test_add_detection_gets_no_value_in_extra_columns(tmp_path):
     w = stand_in_widget()
     w.state.session = Session(TrackingProblem(Detections(
         [[Detection(10, 10, extra=(7,))], [Detection(20, 20, extra=(8,))]], extra_columns=["label"])))
-    w.state.session.tracker.build_graph()
+    w.state.session.tracker.propose_track()  # build any cached state before the edit
     w.state.track = [0, 0]
     w.state.current_frame = 0
     w.state.output_folder = str(tmp_path)
@@ -910,7 +910,7 @@ def test_accept_track_writes_combined_file_in_its_column_order(tmp_path):
     w.state.session = Session(TrackingProblem(Detections(
         [[Detection(10, 10, extra=(7, "cell_A"))], [Detection(12, 12, extra=(8, "cell_A"))]],
         extra_columns=["label", "note"])))
-    w.state.session.tracker.build_graph()
+    w.state.session.tracker.propose_track()  # build any cached state before the edit
     w.state.combined_extra_columns = ["label", "quality", "note"]
     w.state.track = [0, 0]
     w.state.max_prior_track_id = 3

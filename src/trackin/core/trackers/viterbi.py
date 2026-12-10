@@ -29,8 +29,8 @@ class ViterbiTracker:
             params = dataclasses.replace(params, **kwargs)
         # the tracking settings: linking distance, frames skipped, score
         self.params = params
-        # the graph; None until build_graph, which is done when first needed
-        self.graph = None
+        # the graph; built when first read (see graph)
+        self._graph = None
         problem.subscribe(self.on_event)
 
     def close(self):
@@ -38,23 +38,31 @@ class ViterbiTracker:
         other settings takes over."""
         self.problem.unsubscribe(self.on_event)
 
-    def build_graph(self):
+    @property
+    def graph(self):
+        """The graph of the problem, built when first read, and again after
+        an edit that dropped it."""
+        if self._graph is None:
+            self._graph = self._build_graph()
+        return self._graph
+
+    def _build_graph(self):
         """Build the graph of the problem: its available detections, with
         links within the linking distance and the user's edits (links fixed
         with W, tracks ended with X)."""
         print(f'has_prior_tracks: {self.problem.detections.has_prior_tracks}')
-        self.graph = generate_graph(self.problem, self.params.max_score, self.params.score_func,
-                                    self.params.max_gap)
+        return generate_graph(self.problem, self.params.max_score, self.params.score_func,
+                              self.params.max_gap)
 
     def on_event(self, message):
         """Update the graph after a change to the problem. Before the graph
         is built there is nothing to update. With jumps over frames, which
         jumps are allowed depends on the detections around them, so the
         graph is built afresh when next needed instead."""
-        if self.graph is None:
+        if self._graph is None:
             return
         if self.params.max_gap > 0:
-            self.graph = None
+            self._graph = None
             return
         if isinstance(message, DetectionsRemoved):
             for det in message.dets:
@@ -86,8 +94,6 @@ class ViterbiTracker:
     def propose_track(self):
         """The next track (the cheapest path): the detection's index in each
         frame, or -1. None when no track is left."""
-        if self.graph is None:
-            self.build_graph()
         path = generate_track(self.graph)
         if path is None:
             return None
@@ -102,8 +108,6 @@ class ViterbiTracker:
         connections, i.e. the links between detections in the graph; and how
         many of those jump over frames without a detection
         (gap_connections)."""
-        if self.graph is None:
-            self.build_graph()
         connections = gap_connections = 0
         for u, v in self.graph.edges():
             if self.graph.nodes[u]["type"] == "D" and self.graph.nodes[v]["type"] == "D":

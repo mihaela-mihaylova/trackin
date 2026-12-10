@@ -23,7 +23,7 @@ def staged_widget(tmp_path):
     tmp_path."""
     w = stand_in_widget()
     w.state.session = Session(TrackingProblem(Detections([[Detection(10, 20)], [Detection(30, 40)]])))
-    w.state.session.tracker.build_graph()
+    w.state.session.tracker.propose_track()  # build any cached state before the edit
     w.state.session.proposal = [0, 0]  # accept the single detection in each frame
     w.state.output_folder = str(tmp_path)
     w.state.session_file = "session.csv"
@@ -211,7 +211,7 @@ def test_accept_track_keeps_the_accepted_tracks(tmp_path, staged_widget):
     w = staged_widget
     w.state.session = Session(TrackingProblem(Detections([[Detection(10, 20), Detection(50, 50)],
                                                           [Detection(30, 40), Detection(60, 60)]])))
-    w.state.session.tracker.build_graph()
+    w.state.session.tracker.propose_track()  # build any cached state before the edit
 
     accept_and_save(w, [0, 0])
     accept_and_save(w, [1, 1])

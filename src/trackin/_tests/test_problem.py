@@ -67,7 +67,7 @@ def test_session_records_w_x_and_d_in_its_problem():
     """W records the links it fixes, X records where the track ends (and
     the links before it), and D drops a deleted detection's edits."""
     session = Session(three_frames())
-    session.tracker.build_graph()
+    session.tracker.propose_track()  # build any cached state before the edit
 
     session.save_segment([0, 0, 0], 2)                    # W at frame 2
     assert session.problem.fixed_links == {(0, 0): (1, 0), (1, 0): (2, 0)}
