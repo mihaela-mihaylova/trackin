@@ -261,6 +261,19 @@ def deleteAllConnections(w, event=None):
     # Refocus the widget after handling the event
     w.focus()
 
+def unassign_detection(w, event=None):
+    """U: take the current frame's detection off the track being edited,
+    leaving a gap there. The detection itself is kept, and nothing is
+    proposed again; W then fixes the segment across the gap."""
+    t = w.state.current_frame
+    track = w.state.track
+    if not track or t >= len(track) or track[t] < 0:
+        print("No track detection in this frame to take off the track.")
+        return
+    track[t] = -1
+    update_image(w)
+    w.focus()
+
 def reset_new_point_flag(w):
     """Reset the flag indicating a new point was added."""
     w.state.new_point_added = False

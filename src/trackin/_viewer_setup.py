@@ -3,7 +3,7 @@ keyboard shortcuts."""
 
 import weakref
 
-from ._interaction import acceptTrack, deleteAllConnections, deleteSegment, delete_detection, saveSegment
+from ._interaction import acceptTrack, deleteAllConnections, deleteSegment, delete_detection, saveSegment, unassign_detection
 
 ZOOM_STEP = 1.1  # multiplicative zoom change per wheel notch
 
@@ -70,3 +70,4 @@ def setup_keybindings(w):
     w.viewer.bind_key('W', lambda viewer: saveSegment(w), overwrite=True) # save correct segment
     w.viewer.bind_key('Shift-Z', lambda viewer: deleteSegment(w), overwrite=True) # delete a whole segment
     w.viewer.bind_key('X', lambda viewer: deleteAllConnections(w), overwrite=True) # delete all connections from a node, apart from the D-X edge
+    w.viewer.bind_key('U', lambda viewer: unassign_detection(w), overwrite=True) # take the detection off the track, leaving a gap

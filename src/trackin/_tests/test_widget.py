@@ -1062,6 +1062,41 @@ def test_save_segment_refreshes_the_counts(tmp_path):
     assert refreshed
 
 
+def test_u_takes_detection_off_track_and_w_fixes_across_the_gap(loaded_widget):
+    """U takes frame 1's detection off the track, leaving -1; the detection
+    stays available and is no longer drawn as the track's. W on frame 2 then
+    fixes the link from frame 0 straight to frame 2."""
+    widget = loaded_widget
+    state = widget.state
+    track = list(state.track)
+    widget.navigator.next_image()
+    _interaction.unassign_detection(widget)
+    assert state.track == [track[0], -1, track[2]]
+    assert state.session.detections[(1, track[1])].active  # only off the track
+    assert len(widget.viewer.layers["track_point"].data) == 0
+
+    widget.navigator.next_image()
+    _interaction.saveSegment(widget)
+    assert state.session.problem.fixed_links == {(0, track[0]): (2, track[2])}
+
+
+def test_u_on_a_frame_without_a_track_detection_changes_nothing(loaded_widget):
+    """U on a frame where the track already has no detection (-1) leaves
+    the track as it is."""
+    widget = loaded_widget
+    widget.navigator.next_image()
+    _interaction.unassign_detection(widget)
+    before = list(widget.state.track)
+    _interaction.unassign_detection(widget)
+    assert widget.state.track == before
+
+
+def test_u_key_is_bound():
+    """Setting up the viewer binds U to taking the detection off the track."""
+    viewer, w1, w2 = _two_widgets_on_one_viewer()
+    assert any(str(k) == "U" for k in viewer.keymap)
+
+
 def test_accept_writes_the_session_and_combined_files(tmp_path):
     """The session no longer writes files itself: after Shift-Q, the plugin
     appends the accepted track to the session file (numbered 1, 2, ...) and,
