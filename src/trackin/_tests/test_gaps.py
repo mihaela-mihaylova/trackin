@@ -11,7 +11,7 @@ from trackin._tests.reference_data import real_detections
 from trackin.core.detection import Detections
 from trackin.core.io import check_and_add_displ_cols
 from trackin.core.problem import TrackingProblem
-from trackin.core.scoring import GAP_BONUS, LinkingParams, link_matrices, track_links
+from trackin.core.scoring import GAP_BONUS, LinkingParams, candidate_links, link_matrices, track_links
 from trackin.core.session import Session
 from trackin.core.trackers.viterbi import ViterbiTracker
 from trackin.core.tracking import generate_graph
@@ -61,16 +61,8 @@ def check_valid_tracks(problem, tracks, max_score=MAX_SCORE, max_gap=0):
             if problem.fixed_links.get((t, i)) == (u, j):
                 continue
             assert u - t <= max_gap + 1, f"{(t, i)}->{(u, j)} is not an allowed link"
-            _, allowed, _ = link_matrices(problem, t, max_score, 'squared', u - t)
+            _, allowed, _ = link_matrices(problem, t, LinkingParams.from_max_score(max_score), u - t)
             assert allowed[i, j], f"{(t, i)}->{(u, j)} is not an allowed link"
-
-
-def detection_links(graph):
-    """The links between detections in the graph, as ((t, i), (u, j))."""
-    def det(name):
-        return (graph.nodes[name]["time_point"], graph.nodes[name]["idx"])
-    return [(det(u), det(v)) for u, v in graph.edges()
-            if graph.nodes[u]["type"] == "D" and graph.nodes[v]["type"] == "D"]
 
 
 # -- the cost of links across gaps -------------------------------------------------
@@ -80,7 +72,7 @@ def test_gap_reach_scales_with_frames_spanned_and_displacement():
     a jump reaches 2 × 30 px around it: 60 px yes, 61 px no."""
     rows = [(0, 0, 0, 0, 5), (1, 500, 500, 0, 0), (2, 0, 70, 0, 0), (2, 0, 71, 0, 0)]
     problem = make_problem(rows, columns=("tframe", "y", "x", "displ_y", "displ_x"))
-    _, allowed, _ = link_matrices(problem, 0, MAX_SCORE, 'squared', k=2)
+    _, allowed, _ = link_matrices(problem, 0, LinkingParams(30), k=2)
     assert allowed[0, 0]        # 60 px = 2 x 30 px
     assert not allowed[0, 1]    # 61 px
 
@@ -93,7 +85,7 @@ def test_gap_weight_charges_max_score_per_frame_spanned(score_func):
     rows = [(0, 0, 0), (2, 0, 10), (2, 0, 50)]
     problem = make_problem(rows)
     max_score = 30 ** 2 if score_func == "squared" else 30
-    _, allowed, weight = link_matrices(problem, 0, max_score, score_func, k=2)
+    _, allowed, weight = link_matrices(problem, 0, LinkingParams(30, score_func=score_func), k=2)
     near, far = weight[0, 0], weight[0, 1]
     assert allowed[0, 0] and allowed[0, 1]
     for w in (near, far):
@@ -106,8 +98,8 @@ def test_consecutive_frame_links_are_unchanged_by_max_gap():
     """A link between consecutive frames weighs the same whatever max_gap."""
     rows = [(0, 0, 0), (1, 0, 10), (2, 0, 20)]
     problem = make_problem(rows)
-    plain = generate_graph(problem, MAX_SCORE, 'squared', max_gap=0)
-    gapped = generate_graph(problem, MAX_SCORE, 'squared', max_gap=3)
+    plain = generate_graph(problem, LinkingParams(30, max_gap=0))
+    gapped = generate_graph(problem, LinkingParams(30, max_gap=3))
     weight = plain.edges["D_0_0", "D_1_0"]["weight"]
     assert gapped.edges["D_0_0", "D_1_0"]["weight"] == weight
     assert weight == 100 and MAX_SCORE - weight == 900 - 100
@@ -117,10 +109,10 @@ def test_no_gap_links_without_max_gap():
     """Without max_gap every link spans one frame; with max_gap 1 the only
     link here is the jump from frame 0 to frame 2."""
     rows = [(0, 0, 0), (1, 100, 100), (2, 0, 10)]
-    links = detection_links(generate_graph(make_problem(rows), MAX_SCORE, 'squared', max_gap=0))
-    assert all(b[0] - a[0] == 1 for a, b in links)
-    links = detection_links(generate_graph(make_problem(rows), MAX_SCORE, 'squared', max_gap=1))
-    assert links == [((0, 0), (2, 0))]
+    links = list(candidate_links(make_problem(rows), LinkingParams(max_distance=30)))
+    assert all(link.target[0] - link.source[0] == 1 for link in links)
+    links = list(candidate_links(make_problem(rows), LinkingParams(max_distance=30, max_gap=1)))
+    assert [(link.source, link.target) for link in links] == [((0, 0), (2, 0))]
 
 
 def test_no_outgoing_blocks_gap_links():
@@ -128,18 +120,17 @@ def test_no_outgoing_blocks_gap_links():
     rows = [(0, 0, 0), (2, 0, 10)]
     problem = make_problem(rows)
     problem.forbid_outgoing((0, 0))
-    assert detection_links(generate_graph(problem, MAX_SCORE, 'squared', max_gap=2)) == []
+    assert list(candidate_links(problem, LinkingParams(max_distance=30, max_gap=2))) == []
 
 
 def test_fixed_link_beyond_the_gap_range_is_kept():
     """A fixed link spanning 3 frames, with max_gap 0 and 500 px apart, is
-    the only link in the graph, at weight 0."""
+    the only link, at weight 0 and with the full gain of 3 frames."""
     rows = [(0, 0, 0), (3, 0, 500)]
     problem = make_problem(rows)
     problem.fix_links([((0, 0), (3, 0))])
-    graph = generate_graph(problem, MAX_SCORE, 'squared', max_gap=0)
-    assert detection_links(graph) == [((0, 0), (3, 0))]
-    assert graph.edges["D_0_0", "D_3_0"]["weight"] == 0
+    params = LinkingParams(max_distance=30)
+    assert list(candidate_links(problem, params)) == [((0, 0), (3, 0), 0.0, 3 * params.max_score)]
 
 
 def test_track_links_cross_frames_without_detection():

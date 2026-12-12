@@ -53,8 +53,7 @@ class ViterbiTracker:
         links within the linking distance and the user's edits (links fixed
         with W, tracks ended with X)."""
         print(f'has_prior_tracks: {self.problem.detections.has_prior_tracks}')
-        return generate_graph(self.problem, self.params.max_score, self.params.score_func,
-                              self.params.max_gap)
+        return generate_graph(self.problem, self.params)
 
     def on_event(self, message):
         """Update the graph after a change to the problem. Before the graph
@@ -106,8 +105,7 @@ class ViterbiTracker:
         self.graph.remove_edges_from([(name, s) for s in list(self.graph.successors(name))
                                       if self.graph.nodes[s]["type"] == "D"])
         if t + 1 < self.problem.detections.n_frames:
-            _, allowed, weight = link_matrices(self.problem, t, self.params.max_score,
-                                               self.params.score_func)
+            _, allowed, weight = link_matrices(self.problem, t, self.params)
             for j in np.nonzero(allowed[i])[0]:
                 self.graph.add_edge(name, f"D_{t + 1}_{j}", weight=weight[i, j].item())
 

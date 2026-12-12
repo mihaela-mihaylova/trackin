@@ -40,7 +40,7 @@ def tracking_results(name):
     detections_table, max_score, score_func = CASES[name]
     session = Session.from_dataframe(check_and_add_displ_cols(detections_table().copy()))
     detections = session.detections
-    graph = generate_graph(session.problem, max_score, score_func)
+    graph = generate_graph(session.problem, LinkingParams.from_max_score(max_score, score_func))
     first = [-1] * detections.n_frames
     for node in generate_track(graph):
         if graph.nodes[node]["type"] == "D":

@@ -109,8 +109,7 @@ def links_with_weights(graph):
 def assert_patched_graph_is_like_a_fresh_one(tracker, after):
     """The graph the tracker patched step by step has the same detections,
     links and weights as one built afresh from the problem as it is now."""
-    params = tracker.params
-    fresh = generate_graph(tracker.problem, params.max_score, params.score_func, params.max_gap)
+    fresh = generate_graph(tracker.problem, tracker.params)
     assert set(tracker.graph.nodes) == set(fresh.nodes), after
     assert links_with_weights(tracker.graph) == links_with_weights(fresh), after
 
@@ -315,7 +314,7 @@ def assert_only_allowed_links(session, after):
             assert fixed_target == (u, j), after
         else:
             assert u - t <= params.max_gap + 1, after
-            _, allowed, _ = link_matrices(problem, t, params.max_score, params.score_func, u - t)
+            _, allowed, _ = link_matrices(problem, t, params, u - t)
             assert allowed[i, j], after
 
 
