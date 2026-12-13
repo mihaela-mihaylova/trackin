@@ -76,8 +76,8 @@ def test_link_matrices_with_an_empty_frame_has_no_links():
 
 
 def test_link_matrices_follow_the_users_edits():
-    """A deleted detection has no links, nor has one added by hand; a link
-    fixed with W is the only one out of its source, at weight 0, even when
+    """A deleted detection has no links, nor has one added by hand (with
+    link_added_detections off); a link fixed with W is the only one out of its source, at weight 0, even when
     it is too far; a detection where the track was ended with X has none."""
     frame = [Detection(0, 0), Detection(0, 50), Detection(0, 100), Detection(0, 150)]
     problem = TrackingProblem(Detections([list(frame), [Detection(d.y, d.x) for d in frame]]))
@@ -86,7 +86,7 @@ def test_link_matrices_follow_the_users_edits():
     problem.forbid_outgoing((0, 2))               # X
     problem.add_detection(0, 0, 150)              # Shift-click, in frame 0 ...
     problem.add_detection(1, 0, 150)              # ... and in frame 1
-    _, allowed, weight = link_matrices(problem, 0, LinkingParams())
+    _, allowed, weight = link_matrices(problem, 0, LinkingParams(link_added_detections=False))
     assert allowed.tolist() == [
         [False, False, False, False, False],      # deleted
         [False, False, True, False, False],       # only the W link
@@ -97,13 +97,14 @@ def test_link_matrices_follow_the_users_edits():
     assert weight[1, 2] == 0
 
 
-def test_link_matrices_drop_a_fixed_link_whose_target_was_deleted():
-    """A detection fixed with W to one that was deleted since has no links."""
+def test_a_detection_whose_fixed_target_was_deleted_gets_its_links_back():
+    """A detection fixed with W to one that was deleted since is not stuck:
+    it gets its normal links again."""
     problem = TrackingProblem(Detections([[Detection(0, 0)], [Detection(0, 0), Detection(0, 10)]]))
     problem.fix_links([((0, 0), (1, 0))])
     problem.remove_detections([(1, 0)])
     _, allowed, _ = link_matrices(problem, 0, LinkingParams())
-    assert allowed.tolist() == [[False, False]]
+    assert allowed.tolist() == [[False, True]]
 
 
 def test_candidate_links_give_each_link_its_weight_and_gain():
@@ -211,38 +212,50 @@ def test_a_jump_with_the_linear_score():
 
 def test_no_jump_past_a_detection_the_start_could_link_to():
     """Strict rule: M at (50, 150) is within reach of A (37 px from its
-    prediction), so A may not jump over it."""
-    _, allowed, _ = link_matrices(jump_problem(middle=[(50, 150)]), 0, LinkingParams(), k=2)
+    prediction), so A may not jump over it. Without the strict rule it may,
+    as M was not added by hand."""
+    problem = jump_problem(middle=[(50, 150)])
+    _, allowed, _ = link_matrices(problem, 0, LinkingParams(), k=2, strict_jumps=True)
     assert allowed.tolist() == [[False, False, False]]
+    _, allowed, _ = link_matrices(problem, 0, LinkingParams(), k=2)
+    assert allowed.tolist() == [[True, True, False]]
 
 
 def test_no_jump_onto_a_detection_the_skipped_one_could_link_to():
     """Strict rule: M at (50, 170) is out of A's reach (57 px), but B1 is
     within M's reach (40 px), so A may not jump to B1; B2 (45 px from M) is
-    out of M's reach, so A may jump to B2."""
-    _, allowed, _ = link_matrices(jump_problem(middle=[(50, 170)]), 0, LinkingParams(), k=2)
+    out of M's reach, so A may jump to B2. Without the strict rule A may
+    jump to both."""
+    problem = jump_problem(middle=[(50, 170)])
+    _, allowed, _ = link_matrices(problem, 0, LinkingParams(), k=2, strict_jumps=True)
     assert allowed.tolist() == [[False, True, False]]
+    _, allowed, _ = link_matrices(problem, 0, LinkingParams(), k=2)
+    assert allowed.tolist() == [[True, True, False]]
 
 
 def test_a_jump_past_a_far_away_detection_is_allowed():
-    """A detection out of reach of both ends doesn't stop a jump."""
-    _, allowed, _ = link_matrices(jump_problem(middle=[(200, 400)]), 0, LinkingParams(), k=2)
+    """A detection out of reach of both ends doesn't stop a jump, even with
+    the strict rule."""
+    _, allowed, _ = link_matrices(jump_problem(middle=[(200, 400)]), 0, LinkingParams(), k=2, strict_jumps=True)
     assert allowed.tolist() == [[True, True, False]]
 
 
 def test_a_detection_added_by_hand_stops_a_jump_too():
     """A detection the user added marks the cell as present, so A may not
-    jump over it, even though it gets no links of its own."""
+    jump over it, even though it gets no links of its own: with the strict
+    rule and without it."""
     problem = jump_problem()
     problem.add_detection(1, 50, 150)
-    _, allowed, _ = link_matrices(problem, 0, LinkingParams(), k=2)
-    assert allowed.tolist() == [[False, False, False]]
+    for strict_jumps in (True, False):
+        _, allowed, _ = link_matrices(problem, 0, LinkingParams(), k=2, strict_jumps=strict_jumps)
+        assert allowed.tolist() == [[False, False, False]]
 
 
 def test_a_jump_within_an_earlier_track_is_kept():
     """In a tracked file, A and B1 of the same earlier track stay linked
     over M (another track), which the strict rule would otherwise block."""
-    _, allowed, _ = link_matrices(jump_problem(middle=[(50, 150)], tracked=True), 0, LinkingParams(), k=2)
+    problem = jump_problem(middle=[(50, 150)], tracked=True)
+    _, allowed, _ = link_matrices(problem, 0, LinkingParams(), k=2, strict_jumps=True)
     assert allowed.tolist() == [[True, False, False]]
 
 
@@ -256,11 +269,23 @@ def test_a_jump_within_an_earlier_track_past_its_own_detection_is_not_kept():
         [Detection(50, 150, prior_track=1)],                                      # M
         [Detection(50, 130, prior_track=1), Detection(90, 150, prior_track=2)],   # B1, B2
     ], has_prior_tracks=True))
-    _, allowed, _ = link_matrices(problem, 0, LinkingParams(), k=2)
+    _, allowed, _ = link_matrices(problem, 0, LinkingParams(), k=2, strict_jumps=True)
     assert allowed.tolist() == [[False, False]]
     problem.remove_detections([(1, 0)])                                           # D on M
-    _, allowed, _ = link_matrices(problem, 0, LinkingParams(), k=2)
+    _, allowed, _ = link_matrices(problem, 0, LinkingParams(), k=2, strict_jumps=True)
     assert allowed.tolist() == [[True, True]]
+
+
+def test_a_detection_added_by_hand_is_linked_unless_switched_off():
+    """N, added by hand in frame 1 between A (frame 0) and B (frame 2), gets
+    the links A -> N -> B by default, and none with link_added_detections
+    off (it is then joined to a track only with W)."""
+    problem = TrackingProblem(Detections([[Detection(50, 100)], [], [Detection(50, 120)]]))
+    problem.add_detection(1, 50, 110)
+    links = list(candidate_links(problem, LinkingParams()))
+    assert [(link.source, link.target) for link in links] == [((0, 0), (1, 0)), ((1, 0), (2, 0))]
+    links = list(candidate_links(problem, LinkingParams(link_added_detections=False)))
+    assert links == []
 
 
 def test_linking_params_work_out_max_score_and_the_jump_limit():

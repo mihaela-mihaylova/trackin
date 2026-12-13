@@ -19,8 +19,11 @@ class DetectionAdded:
 
 @dataclass(frozen=True)
 class DetectionsRemoved:
-    """Detections were deleted or used in an accepted track."""
+    """Detections were deleted or used in an accepted track. `freed`: the
+    available detections whose fixed link went into one of them; that link
+    is dropped, so they have no fixed link any more."""
     dets: tuple
+    freed: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -88,14 +91,19 @@ class TrackingProblem:
     def remove_detections(self, dets):
         """Mark the detections as no longer available (deleted, or used in an
         accepted track), and drop the edits made on them: their fixed link
-        and their ended track."""
+        and their ended track. A fixed link into one of them is dropped too,
+        so its source gets its normal links again."""
         dets = tuple(dets)
         for det in dets:
             self.detections._deactivate(det)
             self.fixed_links.pop(det, None)
             self.no_outgoing.discard(det)
+        removed = set(dets)
+        freed = tuple(a for a, b in self.fixed_links.items() if b in removed)
+        for a in freed:
+            del self.fixed_links[a]
         if dets:
-            self._send(DetectionsRemoved(dets))
+            self._send(DetectionsRemoved(dets, freed))
 
     def fix_links(self, links):
         """Fix each (source, target) link: it becomes the only link allowed

@@ -5,9 +5,8 @@ import pytest
 import trackin._tests.test_core_reference_sessions as sessions
 from trackin.core.detection import Detection, Detections
 from trackin.core.problem import TrackingProblem
-from trackin.core.scoring import LinkingParams, link_matrices
+from trackin.core.scoring import LinkingParams, candidate_links, link_matrices
 from trackin.core.session import Session
-from trackin.core.trackers.base import Tracker
 from trackin.core.trackers.viterbi import ViterbiTracker
 from trackin.core.tracking import generate_graph
 
@@ -190,8 +189,8 @@ def random_edit(rng, session):
 @pytest.mark.parametrize("max_gap", [0, 1])
 def test_counts_in_the_graph_are_those_of_the_candidate_links(tracked, max_gap):
     """The tracker counts the connections in its graph; after any edit
-    these are the counts the base Tracker makes from the candidate links.
-    15 random movies, 25 random edits each."""
+    these are the candidate links under the strict rule, which the graph is
+    built from. 15 random movies, 25 random edits each."""
     for seed in range(15):
         rng = random.Random(seed)
         session = random_session(rng, tracked)
@@ -199,19 +198,28 @@ def test_counts_in_the_graph_are_those_of_the_candidate_links(tracked, max_gap):
         session.propose()
         for step in range(25):
             edit = random_edit(rng, session)
-            assert session.tracker.stats() == Tracker.stats(session.tracker), \
+            links = list(candidate_links(session.problem, session.tracker.params, strict_jumps=True))
+            expected = {
+                "detections": session.problem.detections.n_active,
+                "connections": len(links),
+                "gap_connections": sum(link.target[0] - link.source[0] > 1 for link in links),
+            }
+            assert session.tracker.stats() == expected, \
                 f"seed {seed}, step {step}: {edit}"
 
 
 @pytest.mark.parametrize("tracked", [False, True])
-def test_patched_graph_is_like_a_fresh_one_after_random_edits(tracked):
+@pytest.mark.parametrize("link_added", [False, True])
+def test_patched_graph_is_like_a_fresh_one_after_random_edits(tracked, link_added):
     """After any sequence of edits (accepting a track, as proposed or
     clicked; W on it, as proposed or clicked; X; D; Shift-Z; Shift-click),
-    the patched graph is like a fresh one. 15 random movies, 25 random edits
-    each, with a fixed seed so a failure can be repeated."""
+    the patched graph is like a fresh one, also when detections added by
+    hand get links. 15 random movies, 25 random edits each, with a fixed
+    seed so a failure can be repeated."""
     for seed in range(15):
         rng = random.Random(seed)
         session = random_session(rng, tracked)
+        session.set_params(link_added_detections=link_added)
         session.propose()
         for step in range(25):
             edit = random_edit(rng, session)
@@ -364,3 +372,16 @@ def test_solve_gives_all_tracks_and_leaves_the_problem_as_it_is():
     assert sorted(tracker.solve()) == [[0, 0, 0], [1, 1, -1]]
     assert problem.detections.n_active == 5
     assert tracker.propose_track() == first
+
+
+def test_a_detection_is_not_stuck_after_its_fixed_target_is_deleted():
+    """W on A -> B by mistake, then D on B: A gets its normal links again,
+    and the proposal goes from A to C instead of ending at A."""
+    frames = [[Detection(0, 0)], [Detection(0, 0), Detection(0, 10)]]
+    session = Session(TrackingProblem(Detections(frames)))
+    session.propose()
+    session.save_segment([0, 0], 1)          # W on A -> B
+    session.delete_detection(1, 0)           # D on B
+    session.propose()
+    assert session.problem.fixed_links == {}
+    assert session.proposal == [0, 1]

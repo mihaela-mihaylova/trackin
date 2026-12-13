@@ -29,12 +29,14 @@ from trackin._tests.reference_data import DETECTIONS, N_FRAMES, REFERENCE_DIR, T
 
 def load(w, detections, folder, max_score=1600, score_func="squared"):
     """What Load Detections does: read the file, build the graph and
-    propose the first track."""
+    propose the first track. The sessions were recorded when detections
+    added by hand were never linked, hence link_added_detections=False."""
     csv_path = folder / "detections.csv"
     detections.to_csv(csv_path, index=False)
     df = check_and_add_displ_cols(read_detections_csv(csv_path))
     w.state.session = Session.from_dataframe(df, n_frames=N_FRAMES,
-                                             params=LinkingParams.from_max_score(max_score, score_func))
+                                             params=LinkingParams.from_max_score(max_score, score_func,
+                                                                                 link_added_detections=False))
     w.state.output_folder = str(folder)
     w.state.session_file = "session.csv"
     w.state.leftover_file = "leftover.csv"

@@ -81,15 +81,24 @@ class Detections:
         t, i = det
         return self._frames[t][i]
 
+    def exists(self, det):
+        """Whether there is a detection (t, i), deleted or not."""
+        t, i = det
+        return 0 <= t < len(self._frames) and 0 <= i < len(self._frames[t])
+
     def is_active(self, det):
         """Whether the detection (t, i) exists and is still available."""
-        t, i = det
-        return 0 <= t < len(self._frames) and 0 <= i < len(self._frames[t]) and self[det].active
+        return self.exists(det) and self[det].active
 
     @property
     def n_active(self):
         """The number of detections still available."""
         return sum(d.active for frame in self._frames for d in frame)
+
+    @property
+    def n_total(self):
+        """The number of detections, deleted and accepted ones included."""
+        return sum(len(frame) for frame in self._frames)
 
     def active_ids(self, t=None):
         """The available detections as (t, i): those of frame t, or of all

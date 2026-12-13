@@ -64,14 +64,18 @@ def test_forbid_outgoing_ends_the_track_and_drops_its_fixed_link():
 
 def test_remove_detections_drops_their_own_edits():
     """A removed detection is no longer available, and its own fixed link
-    and X mark are dropped; a fixed link pointing to it stays recorded."""
+    and X mark are dropped; so is a fixed link into it, whose source is
+    then freed (it gets its normal links again)."""
     problem = three_frames()
+    messages = []
+    problem.subscribe(messages.append)
     problem.fix_links([((0, 0), (1, 0)), ((1, 0), (2, 0))])
     problem.forbid_outgoing((2, 1))
     problem.remove_detections([(1, 0), (2, 1)])
     assert problem.detections.is_active((1, 0)) is False
-    assert problem.fixed_links == {(0, 0): (1, 0)}
+    assert problem.fixed_links == {}
     assert problem.no_outgoing == set()
+    assert messages[-1].freed == ((0, 0),)
 
 
 def test_add_detection_is_added_by_hand_with_no_value_in_extra_columns():

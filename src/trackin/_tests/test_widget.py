@@ -1267,15 +1267,17 @@ def load_gap_cell(w, tmp_path):
 def test_settings_controls_are_built_from_linking_params(qapp):
     """One control per setting, with its label, range and default: a slider
     for the linking distance (1-200 px), a number box for frames skipped
-    (0-10), and a choice of score; they give back the default settings,
-    and Apply starts off."""
+    (0-10), a choice of score, and a checkbox, ticked, for linking
+    detections added by hand; they give back the default settings, and
+    Apply starts off."""
     settings = TrackingSettings(on_change=lambda: None, on_apply=lambda: None)
-    distance, gap, score = settings.controls
+    distance, gap, score, link_added = settings.controls
     assert (distance.name, distance.label) == ("max_distance", "max linking distance (px)")
     assert (distance.min, distance.max, distance.value) == (1, 200, 40)
     assert (gap.name, gap.label) == ("max_gap", "max frames skipped")
     assert (gap.min, gap.max, gap.value) == (0, 10, 0)
     assert (score.name, score.label, score.value) == ("score_func", "score", "squared")
+    assert (link_added.name, link_added.label, link_added.value) == ("link_added_detections", "link added detections", True)
     assert settings.selection() == LinkingParams()
     assert not settings.apply_button.enabled
 
@@ -1345,7 +1347,7 @@ def test_tracker_panel_builds_widgets_from_params(qapp):
     nothing to apply to before detections are loaded."""
     w = stand_in_widget(ViewerModel())
     panel = w.tracking_settings
-    assert [x.name for x in panel.controls] == ["max_distance", "max_gap", "score_func"]
+    assert [x.name for x in panel.controls] == ["max_distance", "max_gap", "score_func", "link_added_detections"]
     slider = panel.controls.max_distance
     assert isinstance(slider, FloatSlider)
     assert slider.label == "max linking distance (px)"

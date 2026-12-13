@@ -56,6 +56,10 @@ class ViterbiTracker(Tracker):
         if isinstance(message, DetectionsRemoved):
             for det in message.dets:
                 self.graph.remove_node(node_name(det))
+            # detections whose fixed link went into a removed one: their
+            # links out are the normal ones again
+            for det in message.freed:
+                self._relink(det)
         elif isinstance(message, LinksFixed):
             # detections that lost their fixed link (another W now goes into
             # its target): their links out are the normal ones again
@@ -82,6 +86,8 @@ class ViterbiTracker(Tracker):
                                       y=d.y, x=d.x, displ_y=0, displ_x=0, G=self.graph,
                                       highest_frame_id=self.problem.detections.n_frames-1,
                                       max_score=self.params.max_score)
+            if self.params.link_added_detections:
+                self._link_added(message.det)
             print(f'Added node {node_name(message.det)}.')
 
     def _relink(self, det):
@@ -96,6 +102,18 @@ class ViterbiTracker(Tracker):
             _, allowed, weight = link_matrices(self.problem, t, self.params)
             for j in np.nonzero(allowed[i])[0]:
                 self.graph.add_edge(name, f"D_{t + 1}_{j}", weight=weight[i, j].item())
+
+    def _link_added(self, det):
+        """Give a detection added by hand the links link_matrices allows
+        into it and out of it (with gaps off: from the previous frame and to
+        the next)."""
+        t, i = det
+        name = node_name(det)
+        if t > 0:
+            _, allowed, weight = link_matrices(self.problem, t - 1, self.params)
+            for j in np.nonzero(allowed[:, i])[0]:
+                self.graph.add_edge(f"D_{t - 1}_{j}", name, weight=weight[j, i].item())
+        self._relink(det)
 
     def propose_track(self):
         """The next track (the cheapest path): the detection's index in each

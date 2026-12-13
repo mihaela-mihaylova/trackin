@@ -46,7 +46,7 @@ def generate_graph(problem, params):
             nodes_per_frame[t].append(f"D_{t}_{i}")
 
     # add D-D edges: the allowed links between detections
-    for link in candidate_links(problem, params):
+    for link in candidate_links(problem, params, strict_jumps=True):
         (t, i), (u, j) = link.source, link.target
         G.add_edge(f"D_{t}_{i}", f"D_{u}_{j}", weight=link.weight)
 

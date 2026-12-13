@@ -10,10 +10,9 @@ from trackin._tests.reference_data import real_detections
 from trackin.core.detection import Detections
 from trackin.core.io import check_and_add_displ_cols
 from trackin.core.problem import TrackingProblem
-from trackin.core.scoring import GAP_BONUS, LinkingParams, candidate_links, link_matrices, track_links
+from trackin.core.scoring import GAP_BONUS, LinkingParams, LinkTable, candidate_links, link_matrices, track_links
 from trackin.core.session import Session
 from trackin.core.trackers import create_tracker
-from trackin.core.tracking import generate_graph
 
 # a linking distance of 30 px, as max_score for the squared score
 MAX_SCORE = 30 ** 2
@@ -64,9 +63,9 @@ def test_gap_reach_scales_with_frames_spanned_and_displacement():
     a jump reaches 2 × 30 px around it: 60 px yes, 61 px no."""
     rows = [(0, 0, 0, 0, 5), (1, 500, 500, 0, 0), (2, 0, 70, 0, 0), (2, 0, 71, 0, 0)]
     problem = make_problem(rows, columns=("tframe", "y", "x", "displ_y", "displ_x"))
-    _, allowed, _ = link_matrices(problem, 0, LinkingParams(30), k=2)
-    assert allowed[0, 0]        # 60 px = 2 x 30 px
-    assert not allowed[0, 1]    # 61 px
+    table = LinkTable(problem, LinkingParams(max_distance=30, max_gap=1))
+    assert table.link((0, 0), (2, 0)) is not None  # 60 px = 2 x 30 px
+    assert table.link((0, 0), (2, 1)) is None  # 61 px
 
 
 @pytest.mark.parametrize("score_func", ["squared", "linear"])
@@ -76,25 +75,23 @@ def test_gap_weight_charges_max_score_per_frame_spanned(score_func):
     something."""
     rows = [(0, 0, 0), (2, 0, 10), (2, 0, 50)]
     problem = make_problem(rows)
-    max_score = 30 ** 2 if score_func == "squared" else 30
-    _, allowed, weight = link_matrices(problem, 0, LinkingParams(30, score_func=score_func), k=2)
-    near, far = weight[0, 0], weight[0, 1]
-    assert allowed[0, 0] and allowed[0, 1]
-    for w in (near, far):
-        assert 2 * max_score - GAP_BONUS * max_score <= w <= 2 * max_score
-    near_gain, far_gain = 2 * max_score - near, 2 * max_score - far
-    assert near_gain > far_gain > 0
+    params = LinkingParams(max_distance=30, max_gap=1, score_func=score_func)
+    table = LinkTable(problem, params)
+    near, far = table.link((0, 0), (2, 0)), table.link((0, 0), (2, 1))
+    for link in (near, far):
+        assert 2 * params.max_score - GAP_BONUS * params.max_score <= link.weight <= 2 * params.max_score
+        assert link.gain == pytest.approx(2 * params.max_score - link.weight)
+    assert near.gain > far.gain > 0
 
 
 def test_consecutive_frame_links_are_unchanged_by_max_gap():
     """A link between consecutive frames weighs the same whatever max_gap."""
     rows = [(0, 0, 0), (1, 0, 10), (2, 0, 20)]
     problem = make_problem(rows)
-    plain = generate_graph(problem, LinkingParams(30, max_gap=0))
-    gapped = generate_graph(problem, LinkingParams(30, max_gap=3))
-    weight = plain.edges["D_0_0", "D_1_0"]["weight"]
-    assert gapped.edges["D_0_0", "D_1_0"]["weight"] == weight
-    assert weight == 100 and MAX_SCORE - weight == 900 - 100
+    plain = LinkTable(problem, LinkingParams(max_distance=30)).link((0, 0), (1, 0))
+    gapped = LinkTable(problem, LinkingParams(max_distance=30, max_gap=3)).link((0, 0), (1, 0))
+    assert plain == gapped
+    assert plain.weight == 100 and plain.gain == 900 - 100
 
 
 def test_no_gap_links_without_max_gap():
@@ -123,6 +120,7 @@ def test_fixed_link_beyond_the_gap_range_is_kept():
     problem.fix_links([((0, 0), (3, 0))])
     params = LinkingParams(max_distance=30)
     assert list(candidate_links(problem, params)) == [((0, 0), (3, 0), 0.0, 3 * params.max_score)]
+    assert LinkTable(problem, params).link((0, 0), (3, 0)).weight == 0.0
 
 
 def test_track_links_cross_frames_without_detection():
@@ -217,13 +215,14 @@ def test_w_across_a_missing_detection_with_gaps_off():
 
 
 @pytest.mark.parametrize("max_gap", [0, 2])
-def test_viterbi_incremental_graph_equals_rebuilt_graph(max_gap):
+@pytest.mark.parametrize("link_added", [True, False])
+def test_viterbi_incremental_graph_equals_rebuilt_graph(link_added, max_gap):
     """Viterbi updates its graph on each edit; that must agree with building
     the graph from scratch from the edited problem."""
     rng = random.Random(7)
     rows = [(t, rng.uniform(0, 60), rng.uniform(0, 60)) for t in range(6) for _ in range(5)]
     problem = make_problem(rows)
-    params = LinkingParams(max_distance=30.0, max_gap=max_gap)
+    params = LinkingParams(max_distance=30.0, link_added_detections=link_added, max_gap=max_gap)
     tracker = create_tracker("viterbi", problem, params)
     tracker.propose_track()
     for _ in range(40):
@@ -273,12 +272,20 @@ def test_viterbi_does_not_jump_on_complete_data(max_gap):
 
 
 def test_hand_added_detection_blocks_jumps():
-    """A detection added by hand gets no links, but marks the cell as present,
-    so there is no jump over it: every detection is a track of its own."""
-    problem = make_problem([(0, 10, 10), (2, 10, 18)], n_frames=3)
-    problem.add_detection(1, 10, 14)
-    tracks = solve(problem, max_gap=1)
-    assert sorted(tracks) == sorted([[0, -1, -1], [-1, 0, -1], [-1, -1, 0]])
+    """A detection added by hand marks the cell as present, so there is no
+    jump over it. Without links of its own (link_added_detections off),
+    every detection is a track of its own; with them, the track goes
+    through it."""
+    for link_added, expected in ((False, [[0, -1, -1], [-1, 0, -1], [-1, -1, 0]]), (True, [[0, 0, 0]])):
+        problem = make_problem([(0, 10, 10), (2, 10, 18)], n_frames=3)
+        problem.add_detection(1, 10, 14)
+        params = LinkingParams.from_max_score(MAX_SCORE, max_gap=1, link_added_detections=link_added)
+        tracker = create_tracker("viterbi", problem, params)
+        try:
+            tracks = tracker.solve()
+        finally:
+            tracker.close()
+        assert sorted(tracks) == sorted(expected)
 
 
 def test_viterbi_allows_a_jump_once_the_blocking_detection_is_gone():
