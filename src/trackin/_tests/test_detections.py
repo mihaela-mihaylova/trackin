@@ -99,3 +99,15 @@ def test_new_detections_are_empty():
     assert detections.n_active == 0
     assert detections.has_prior_tracks is False
     assert detections.extra_columns == []
+
+
+def test_a_copy_of_the_detections_changes_on_its_own():
+    """Deleting or adding a detection in a copy leaves the detections it
+    was copied from as they were."""
+    detections = Detections([[Detection(0, 0), Detection(0, 50)], [Detection(0, 10)]])
+    copied = detections.copy()
+    copied._deactivate((0, 0))
+    copied._append(1, Detection(5, 5))
+    assert detections.is_active((0, 0))
+    assert len(detections.frame(1)) == 1
+    assert copied.n_active == 3

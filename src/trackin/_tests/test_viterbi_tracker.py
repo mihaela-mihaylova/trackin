@@ -7,6 +7,7 @@ from trackin.core.detection import Detection, Detections
 from trackin.core.problem import TrackingProblem
 from trackin.core.scoring import LinkingParams, link_matrices
 from trackin.core.session import Session
+from trackin.core.trackers.base import Tracker
 from trackin.core.trackers.viterbi import ViterbiTracker
 from trackin.core.tracking import generate_graph
 
@@ -186,6 +187,23 @@ def random_edit(rng, session):
 
 
 @pytest.mark.parametrize("tracked", [False, True])
+@pytest.mark.parametrize("max_gap", [0, 1])
+def test_counts_in_the_graph_are_those_of_the_candidate_links(tracked, max_gap):
+    """The tracker counts the connections in its graph; after any edit
+    these are the counts the base Tracker makes from the candidate links.
+    15 random movies, 25 random edits each."""
+    for seed in range(15):
+        rng = random.Random(seed)
+        session = random_session(rng, tracked)
+        session.set_params(max_gap=max_gap)
+        session.propose()
+        for step in range(25):
+            edit = random_edit(rng, session)
+            assert session.tracker.stats() == Tracker.stats(session.tracker), \
+                f"seed {seed}, step {step}: {edit}"
+
+
+@pytest.mark.parametrize("tracked", [False, True])
 def test_patched_graph_is_like_a_fresh_one_after_random_edits(tracked):
     """After any sequence of edits (accepting a track, as proposed or
     clicked; W on it, as proposed or clicked; X; D; Shift-Z; Shift-click),
@@ -333,3 +351,16 @@ def test_proposals_with_gaps_use_only_allowed_links_after_random_edits(max_gap, 
             edit = random_edit(rng, session)
             session.propose_next()
             assert_only_allowed_links(session, f"seed {seed}, step {step}: {edit}")
+
+
+def test_solve_gives_all_tracks_and_leaves_the_problem_as_it_is():
+    """solve gives every track, as accepting each proposed track in turn
+    would; the problem and the tracker's own graph stay as they were."""
+    problem = TrackingProblem(Detections([[Detection(0, 0), Detection(0, 100)],
+                                          [Detection(0, 10), Detection(0, 110)],
+                                          [Detection(0, 20)]]))
+    tracker = ViterbiTracker(problem)
+    first = tracker.propose_track()
+    assert sorted(tracker.solve()) == [[0, 0, 0], [1, 1, -1]]
+    assert problem.detections.n_active == 5
+    assert tracker.propose_track() == first

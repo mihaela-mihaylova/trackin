@@ -2,13 +2,12 @@
 graph of the detections (see tracking.generate_graph). The tracker builds
 the graph when asked, and keeps it up to date with the problem's messages."""
 
-import dataclasses
-
 import numpy as np
 
 from ..problem import DetectionAdded, DetectionsRemoved, LinksFixed, OutgoingForbidden
-from ..scoring import LinkingParams, link_matrices
+from ..scoring import link_matrices
 from ..tracking import add_node_with_dummy_edges, generate_graph, generate_track, remove_all_successors
+from .base import Tracker
 
 
 def node_name(det):
@@ -17,28 +16,17 @@ def node_name(det):
     return f"D_{t}_{i}"
 
 
-class ViterbiTracker:
+class ViterbiTracker(Tracker):
+    """Proposes one track at a time: the shortest path through the graph."""
+
+    name = "viterbi"
+    label = "Viterbi (shortest path)"
 
     def __init__(self, problem, params=None, **kwargs):
-        """A tracker for `problem` with the tracking settings `params` (by
-        default LinkingParams()). Single settings can also be given by name,
-        e.g. max_gap=1: on their own they make the settings, and with
-        `params` they replace those fields of it."""
-        self.problem = problem
-        if params is None:
-            params = LinkingParams(**kwargs)
-        elif kwargs:
-            params = dataclasses.replace(params, **kwargs)
-        # the tracking settings: linking distance, frames skipped, score
-        self.params = params
+        """See Tracker."""
+        super().__init__(problem, params, **kwargs)
         # the graph; built when first read (see graph)
         self._graph = None
-        problem.subscribe(self.on_event)
-
-    def close(self):
-        """Stop hearing of the problem's changes, e.g. when a tracker with
-        other settings takes over."""
-        self.problem.unsubscribe(self.on_event)
 
     @property
     def graph(self):
@@ -122,10 +110,8 @@ class ViterbiTracker:
         return track
 
     def stats(self):
-        """The numbers shown in the widget: the available detections; the
-        connections, i.e. the links between detections in the graph; and how
-        many of those jump over frames without a detection
-        (gap_connections)."""
+        """As Tracker.stats, counted in the graph (the same links, without
+        making them again)."""
         connections = gap_connections = 0
         for u, v in self.graph.edges():
             if self.graph.nodes[u]["type"] == "D" and self.graph.nodes[v]["type"] == "D":

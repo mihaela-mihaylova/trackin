@@ -44,6 +44,11 @@ testing = [
 [project.entry-points."napari.manifest"]
 trackin = "trackin:napari.yaml"
 
+# Trackers are found under this group (see src/trackin/core/trackers/registry.py),
+# so another package can add one by declaring its own entry point here.
+[project.entry-points."trackin.trackers"]
+viterbi = "trackin.core.trackers.viterbi:ViterbiTracker"
+
 [project.urls]
 "Bug Tracker" = "https://github.com/mihaela-mihaylova/trackin/issues"
 "Documentation" = "https://github.com/mihaela-mihaylova/trackin#README.md"

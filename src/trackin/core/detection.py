@@ -1,6 +1,7 @@
 """One detection, and all detections of a movie: the points that tracks are
 built from."""
 
+import copy
 from dataclasses import dataclass
 
 from .io import TRACKING_COLUMNS
@@ -96,6 +97,10 @@ class Detections:
         frames = range(self.n_frames) if t is None else [t]
         return [(f, i) for f in frames
                 for i, d in enumerate(self._frames[f]) if d.active]
+
+    def copy(self):
+        """A copy of all detections, to be changed without changing these."""
+        return copy.deepcopy(self)
 
     # Changing the detections: only through TrackingProblem (core/problem.py),
     # which also keeps the user's edits up to date with them.

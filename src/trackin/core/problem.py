@@ -50,6 +50,19 @@ class TrackingProblem:
         # called with each message, e.g. the tracker updating its graph
         self._listeners = []
 
+    def copy(self):
+        """A copy of the problem, to be changed without changing this one:
+        its own detections, fixed links and ended tracks, and no listeners."""
+        new = TrackingProblem(self.detections.copy())
+        new.fixed_links = dict(self.fixed_links)
+        new.no_outgoing = set(self.no_outgoing)
+        return new
+
+    def __deepcopy__(self, memo):
+        """copy.deepcopy(problem) gives the same as problem.copy(), so the
+        copy never has the original's listeners."""
+        return self.copy()
+
     def subscribe(self, listener):
         """Call `listener` with every message the problem sends."""
         self._listeners.append(listener)

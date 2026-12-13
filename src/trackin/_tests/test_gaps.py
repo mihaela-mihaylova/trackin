@@ -1,7 +1,6 @@
 """Tracks across frames without a detection (max_gap): which jumps are
 allowed, what they weigh, and the tracks that result."""
 
-import copy
 import random
 
 import pandas as pd
@@ -13,7 +12,7 @@ from trackin.core.io import check_and_add_displ_cols
 from trackin.core.problem import TrackingProblem
 from trackin.core.scoring import GAP_BONUS, LinkingParams, candidate_links, link_matrices, track_links
 from trackin.core.session import Session
-from trackin.core.trackers.viterbi import ViterbiTracker
+from trackin.core.trackers import create_tracker
 from trackin.core.tracking import generate_graph
 
 # a linking distance of 30 px, as max_score for the squared score
@@ -27,20 +26,13 @@ def make_problem(rows, n_frames=None, columns=("tframe", "y", "x")):
 
 
 def solve(problem, max_score=MAX_SCORE, max_gap=0):
-    """All tracks, by proposing a track and accepting it until none is left,
-    on a copy of the problem."""
-    copied = TrackingProblem(copy.deepcopy(problem.detections))
-    copied.fixed_links = dict(problem.fixed_links)
-    copied.no_outgoing = set(problem.no_outgoing)
-    session = Session(copied, LinkingParams.from_max_score(max_score), max_gap=max_gap)
-    tracks = []
-    while (track := session.tracker.propose_track()) is not None:
-        dets = [(t, i) for t, i in enumerate(track) if i >= 0]
-        if not dets:
-            break
-        tracks.append(track)
-        copied.remove_detections(dets)
-    return tracks
+    """All tracks of the problem (see Tracker.solve), with these tracker
+    settings."""
+    tracker = create_tracker("viterbi", problem, LinkingParams.from_max_score(max_score), max_gap=max_gap)
+    try:
+        return tracker.solve()
+    finally:
+        tracker.close()
 
 
 def session_for(problem, max_score=MAX_SCORE, max_gap=0):
@@ -232,7 +224,7 @@ def test_viterbi_incremental_graph_equals_rebuilt_graph(max_gap):
     rows = [(t, rng.uniform(0, 60), rng.uniform(0, 60)) for t in range(6) for _ in range(5)]
     problem = make_problem(rows)
     params = LinkingParams(max_distance=30.0, max_gap=max_gap)
-    tracker = ViterbiTracker(problem, params)
+    tracker = create_tracker("viterbi", problem, params)
     tracker.propose_track()
     for _ in range(40):
         active = problem.detections.active_ids()
@@ -253,7 +245,7 @@ def test_viterbi_incremental_graph_equals_rebuilt_graph(max_gap):
     def edges(G):
         return {(u, v): round(float(w), 9) for u, v, w in G.edges(data="weight")}
 
-    rebuilt = ViterbiTracker(problem, params)
+    rebuilt = create_tracker("viterbi", problem, params)
     assert set(tracker.graph.nodes) == set(rebuilt.graph.nodes)
     assert edges(tracker.graph) == edges(rebuilt.graph)
 
