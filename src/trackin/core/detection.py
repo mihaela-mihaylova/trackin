@@ -6,6 +6,9 @@ from dataclasses import dataclass
 
 from .io import TRACKING_COLUMNS
 
+DetId = tuple[int, int]
+"""(frame, idx) of a detection."""
+
 
 @dataclass
 class Detection:

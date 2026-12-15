@@ -163,7 +163,8 @@ def test_a_new_tracker_keeps_the_edits(name):
 @pytest.mark.parametrize("max_gap", [0, 1])
 def test_global_solvers_find_at_least_the_viterbi_gain(max_gap):
     """On a random movie, the tracks of every global solver have at least
-    the total gain of Viterbi's."""
+    the total gain of Viterbi's, and all global solvers find the same
+    gain."""
     rng = random.Random(1)
     rows = [(t, rng.uniform(0, 100), rng.uniform(0, 100)) for t in range(8) for _ in range(6)]
     rows = [row for row in rows if rng.random() > 0.15]  # some detections missing
@@ -177,3 +178,5 @@ def test_global_solvers_find_at_least_the_viterbi_gain(max_gap):
             check_valid_tracks(problem, tracks, max_gap=max_gap)
             gains[name] = sum(table.gain(track) for track in tracks)
     assert gains["mincost"] >= gains["viterbi"] - 1e-6
+    if "sat" in gains:
+        assert gains["sat"] == pytest.approx(gains["mincost"])

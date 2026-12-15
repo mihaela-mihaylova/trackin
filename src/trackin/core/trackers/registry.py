@@ -24,6 +24,7 @@ ENTRY_POINT_GROUP = "trackin.trackers"
 _BUILTINS = {
     "viterbi": "trackin.core.trackers.viterbi:ViterbiTracker",
     "mincost": "trackin.core.trackers.mincost:MinCostFlowTracker",
+    "sat": "trackin.core.trackers.sat:SatTracker",
 }
 
 

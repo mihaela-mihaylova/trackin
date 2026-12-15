@@ -4,8 +4,14 @@ every change to the problem, and proposes tracks for it."""
 
 import dataclasses
 
+from ..detection import DetId
 from ..problem import LinksFixed
 from ..scoring import LinkCache, LinkingParams, LinkTable, candidate_links, track_detections, track_links
+
+LinkKey = tuple[DetId, DetId]
+"""(source, target) of a link."""
+WeightedLink = tuple[DetId, DetId, float]
+"""(source, target, gain) of a candidate link."""
 
 
 class Tracker:
