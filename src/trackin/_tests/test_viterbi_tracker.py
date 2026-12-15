@@ -272,18 +272,6 @@ def test_deleting_the_detection_in_between_allows_the_jump():
     assert session.proposal == [0, -1, 0]
 
 
-@pytest.mark.parametrize("max_gap", [1, 2])
-def test_a_tracked_cell_is_not_skipped_with_gaps_on(max_gap):
-    """A cell standing still at (1071, 1169), detected in every frame and of
-    one earlier track: with gaps on, its track still goes through every
-    detection instead of jumping over some (same-track links cost almost
-    nothing, so a jump and the way through tie)."""
-    frames = [[Detection(1071, 1169 + x, prior_track=316)] for x in (0, 0, 1, 0, 0)]
-    session = Session(TrackingProblem(Detections(frames, has_prior_tracks=True)), max_gap=max_gap)
-    session.propose()
-    assert session.proposal == [0, 0, 0, 0, 0]
-
-
 def test_x_in_a_frame_without_a_detection_changes_nothing():
     """X in a frame the track skips (-1) has no detection to end the track
     at: it changes nothing, and says so instead of failing."""

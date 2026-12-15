@@ -127,7 +127,8 @@ def link_matrices(problem, t, params, k=1, strict_jumps=False):
     - allowed: whether the link may be made: cost at most
       params.cost_limit(k), i.e. within k times the linking
       distance. For a file with tracks from an earlier run, two detections
-      of the same earlier track are always linked, whatever their cost.
+      of the same earlier track are always linked, whatever their cost (a
+      jump only over a real gap in that track).
     - weight: what the link costs in the tracking graph, as a decimal. For
       k = 1 the cost, and cost / max_score for two detections of the same
       earlier track. A link spanning k > 1 frames (a jump over frames
@@ -221,12 +222,7 @@ def _link_tables(problem, t, params, k):
     if detections.has_prior_tracks:
         same_track = np.array([[a.prior_track is not None and a.prior_track == b.prior_track
                                 for b in target] for a in source], dtype=bool)
-        allowed = allowed | same_track
-        weight = np.where(same_track, cost * (1 / params.max_score), weight)
-        if k == 1:
-            # a normal link (one frame): same-track links are protected, as before
-            protected |= same_track
-        else:
+        if k > 1:
             # the track numbers of the available detections in the frames
             # between A's frame (t) and B's frame (t + k): frames t+1 … t+k-1
             in_skipped = {d.prior_track for j in range(1, k)
@@ -234,9 +230,14 @@ def _link_tables(problem, t, params, k):
             # for each detection A in frame t: True if A's own track has
             # nothing in those frames (a real gap in the earlier track)
             gap_in_track = np.array([a.prior_track not in in_skipped for a in source], dtype=bool)
-            # a jump within an earlier track is protected only from such an A;
-            # otherwise the strict rule decides, as for any other jump
-            protected |= same_track & gap_in_track[:, None]
+            # a jump stays within the earlier track only over a real gap; a jump
+            # over a detection of that track is treated like any other jump
+            same_track &= gap_in_track[:, None]
+        # links within an earlier track are always allowed, almost free, and
+        # kept whatever is around them
+        allowed = allowed | same_track
+        weight = np.where(same_track, cost * (1 / params.max_score), weight)
+        protected |= same_track
 
     # Only available detections are linked: not deleted, and not added by
     # hand (an added detection only gets the links to start or end a track),

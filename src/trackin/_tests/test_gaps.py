@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 
 from trackin._tests.reference_data import real_detections
-from trackin.core.detection import Detections
+from trackin.core.detection import Detection, Detections
 from trackin.core.io import check_and_add_displ_cols
 from trackin.core.problem import TrackingProblem
 from trackin.core.scoring import GAP_BONUS, LinkingParams, LinkTable, candidate_links, link_matrices, track_links
@@ -276,6 +276,21 @@ def test_no_jump_onto_another_cells_track(name):
     check_valid_tracks(problem, tracks, max_score=40 ** 2, max_gap=1)
     assert not [(a, b) for track in tracks for a, b in track_links(track) if b[0] - a[0] > 1]
     assert len(tracks) == 2
+
+
+@pytest.mark.parametrize("name", TRACKERS)
+@pytest.mark.parametrize("max_gap", [1, 2])
+def test_a_tracked_cell_is_not_skipped_with_gaps_on(max_gap, name):
+    """A cell standing still at (1071, 1169), detected in every frame and of
+    one earlier track: with gaps on, it is one track through every
+    detection. Links within an earlier track are almost free, but a jump
+    over the track's own detection is an ordinary jump, so the cell is not
+    split into a track of the even and one of the odd frames."""
+    frames = [[Detection(1071, 1169 + x, prior_track=316)] for x in (0, 0, 1, 0, 0)]
+    session = Session(TrackingProblem(Detections(frames, has_prior_tracks=True)), tracker=name, max_gap=max_gap)
+    session.propose()
+    assert session.proposal == [0, 0, 0, 0, 0]
+    assert session.tracker.solve() == [[0, 0, 0, 0, 0]]
 
 
 @pytest.mark.parametrize("max_gap", [1, 2])
