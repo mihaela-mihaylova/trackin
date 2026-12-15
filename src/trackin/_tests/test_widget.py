@@ -1047,6 +1047,20 @@ def test_accept_and_delete_segment_write_the_leftover_file(tmp_path):
     assert leftover.read_text().splitlines() == ["tframe,y,x,displ_y,displ_x"]
 
 
+def test_after_the_last_track_is_accepted_no_track_is_drawn(tmp_path):
+    """Once the last track is accepted, nothing is proposed: the accepted
+    detection and the yellow track point are no longer drawn."""
+    w = load_dataset(tmp_path, "tframe,y,x\n0,10,10\n", n_frames=1)
+    assert w.state.track == [0]
+    assert len(w.viewer.layers["track_point"].data) == 1
+
+    _interaction.acceptTrack(w)  # Shift-Q
+    assert w.state.track is None
+    assert len(w.viewer.layers["track_point"].data) == 0
+    assert list(w.viewer.layers["detections"].size) == [20]  # not the track point's 35
+    assert (w.viewer.layers["detections"].data < 0).all()  # drawn off-screen
+
+
 def test_save_segment_refreshes_the_counts(tmp_path):
     """W removes links (each detection of the segment keeps only its link
     to the next one), so the plugin refreshes the widget's counts after it,

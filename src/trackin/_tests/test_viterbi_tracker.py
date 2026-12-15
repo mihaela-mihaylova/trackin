@@ -133,7 +133,7 @@ def test_patched_graph_is_like_a_fresh_one_in_every_recorded_session(name, tmp_p
     assert checked  # the session did change something
 
 
-EDITS = ["accept", "accept edited", "W", "W edited", "X", "D", "Shift-Z", "add"]
+EDITS = ["accept", "accept edited", "W", "W edited", "W far", "X", "D", "Shift-Z", "add"]
 
 
 def random_session(rng, tracked):
@@ -168,6 +168,14 @@ def random_edit(rng, session):
         session.add_detection(frame, rng.randrange(60), rng.randrange(60))
     elif edit == "D" and available:
         session.delete_detection(*rng.choice(available))
+    elif edit == "W far" and available:
+        # a link fixed from a detection to one in any later frame: the next
+        # one, across a gap, or beyond max_gap (W on a track whose frames
+        # in between were emptied)
+        a = rng.choice(available)
+        later = [b for b in available if b[0] > a[0]]
+        if later:
+            session.problem.fix_links([(a, rng.choice(later))])
     elif track is None:
         return "nothing proposed"
     elif edit == "accept":

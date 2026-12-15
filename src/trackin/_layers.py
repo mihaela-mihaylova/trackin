@@ -61,7 +61,8 @@ def overlay_points(w, frame_data):
     curr_track = w.state.track
     if curr_track is None:
         show_info('No detections left.')
-        return
+        # nothing is proposed: no detection is drawn as the track's
+        curr_track = []
     
     # --- Main Points Layer ---
     if 'detections' in w.viewer.layers:
@@ -90,7 +91,8 @@ def overlay_points(w, frame_data):
     border_widths = [1] * len(points)
 
     # Check if track contains detection in this frame and apply custom styles for the track point
-    track_index = curr_track[w.state.current_frame]
+    frame = w.state.current_frame
+    track_index = curr_track[frame] if frame < len(curr_track) else -1
     if track_index != -1:
         border_colors[track_index] = 'yellow'
         sizes[track_index] = 35  # Increase the size of the track point
@@ -129,8 +131,8 @@ def overlay_points(w, frame_data):
 
     # --- Construct and update track lines ---
     track_points = []
-    for t in range(len(w.state.track)):
-        track_idx = w.state.track[t]
+    for t in range(len(curr_track)):
+        track_idx = curr_track[t]
         if track_idx != -1:
             d = w.state.session.detections[(t, track_idx)]
             y, x = d.y, d.x

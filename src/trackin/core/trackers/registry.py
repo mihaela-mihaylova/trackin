@@ -23,6 +23,7 @@ ENTRY_POINT_GROUP = "trackin.trackers"
 # trackin's own trackers: their names, and where each is ("module:class")
 _BUILTINS = {
     "viterbi": "trackin.core.trackers.viterbi:ViterbiTracker",
+    "mincost": "trackin.core.trackers.mincost:MinCostFlowTracker",
 }
 
 

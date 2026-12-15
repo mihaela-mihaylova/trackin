@@ -48,6 +48,7 @@ trackin = "trackin:napari.yaml"
 # so another package can add one by declaring its own entry point here.
 [project.entry-points."trackin.trackers"]
 viterbi = "trackin.core.trackers.viterbi:ViterbiTracker"
+mincost = "trackin.core.trackers.mincost:MinCostFlowTracker"
 
 [project.urls]
 "Bug Tracker" = "https://github.com/mihaela-mihaylova/trackin/issues"

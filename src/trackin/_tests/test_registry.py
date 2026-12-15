@@ -87,7 +87,7 @@ def test_trackers_of_other_packages_are_available(monkeypatch):
     monkeypatch.setattr(registry, "entry_points", fake_entry_points)
     with pytest.warns(UserWarning) as warned:
         trackers = available_trackers()
-    assert list(trackers) == ["viterbi", "other"]
+    assert list(trackers) == ["viterbi", "mincost", "other"]
     assert trackers["viterbi"] is ViterbiTracker
     assert len(warned) == 2
     with pytest.warns(UserWarning):

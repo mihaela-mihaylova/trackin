@@ -408,13 +408,16 @@ class LinkCache:
 
     def _relink(self, a):
         """The links of a source whose fixed link was dropped: its normal
-        links, made again at the next refresh."""
+        links, made again at the next refresh. A detection added by hand may
+        then block jumps over its frame again, so those are made again too."""
         for b in list(self._out.get(a, ())):
             self._drop(a, b)
         last = self.problem.detections.n_frames - 1
         for k in range(1, self.params.max_gap + 2):
             if a[0] + k <= last:
                 self._dirty_pairs.add((a[0], k))
+        if self.problem.detections[a].added:
+            self._mark_around(a[0])
 
     def _mark_around(self, frame):
         """Recompute at the next refresh every pair of frames (t, t+k) with

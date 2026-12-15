@@ -27,9 +27,9 @@ def generate_graph(problem, params):
     # to save list of nodes per frame, used for adding STXY-edges
     nodes_per_frame = [[] for _ in range(t_max)]
 
-    # if the points list is empty, return an empty list
+    # without frames, the graph is empty: there is no track
     if t_max == 0:
-        return []
+        return nx.DiGraph()
     # declare a directed graph
     G = nx.DiGraph()  
    
@@ -62,6 +62,13 @@ def add_stxy_nodes_and_edges(G, num_frames, max_score, nodes_per_frame):
     # these are also required for the tracked_graph, as that would make correction procedure easier to implement
     G.add_node('S', type='S')
     G.add_node('T', type='T')
+
+    # a single frame: each detection is a track of its own, S -> D -> T
+    if num_frames == 1:
+        for node in nodes_per_frame[0]:
+            G.add_edge('S', node, weight=max_score)
+            G.add_edge(node, 'T', weight=max_score)
+        return G
    
     # Y nodes for when a tracks tarts later than 0th frame 
     # X nodes for when a track ends earlier than last frame
@@ -103,6 +110,9 @@ def add_stxy_nodes_and_edges(G, num_frames, max_score, nodes_per_frame):
 
 # takes a networkx graph G as an input and generates a track using Dijkstra's shortest path
 def generate_track(G):
+    # an empty graph (no frames) has no track
+    if 'S' not in G:
+        return None
     graph=G.copy()
     shortest_path = None
     try:
@@ -172,7 +182,11 @@ def find_node_by_attributes(G, **attrs):
 def add_node_with_dummy_edges(node, time_point, idx, y, x, displ_y, displ_x, G, highest_frame_id, max_score):
     G.add_node(node, time_point=time_point, idx=idx, y=y, x=x, displ_y=displ_y, displ_x=displ_x, type = 'D')
     frame_id = int(node.split('_')[1])
-    if frame_id == 0:
+    if highest_frame_id == 0:
+        # a single frame: S -> D -> T
+        G.add_edge('S', node, weight=max_score)
+        G.add_edge(node, 'T', weight=max_score)
+    elif frame_id == 0:
         G.add_edge('S', node, weight=max_score)
         G.add_edge(node, 'X_1', weight=max_score)
     elif frame_id > 0 and frame_id < highest_frame_id:
