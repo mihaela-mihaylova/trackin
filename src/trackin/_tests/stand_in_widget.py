@@ -14,11 +14,11 @@ def stand_in_widget(viewer=None):
     functions use: its own state, the given viewer, its own Navigator,
     track file label, Session Files panel and tracking settings controls,
     the widget's own update_file_paths_display, clear_detections_and_tracks,
-    settings_changed and apply_settings, and focus/refresh_stats doing
-    nothing. A real widget would need a napari window, which the test
+    settings_changed, apply_settings and re-solve methods, refresh_stats
+    updating only the re-solve controls, and focus doing nothing. A real widget would need a napari window, which the test
     machines don't all have."""
     w = SimpleNamespace(state=PluginState(), viewer=viewer,
-                        focus=lambda: None, refresh_stats=lambda: None)
+                        focus=lambda: None)
     w.navigator = Navigator(w)
     w.track_file_label = ElidedPathLabel()
     w.session_files = SessionFilesPanel()
@@ -26,5 +26,10 @@ def stand_in_widget(viewer=None):
     w.clear_detections_and_tracks = MethodType(TrackinWidget.clear_detections_and_tracks, w)
     w.settings_changed = MethodType(TrackinWidget.settings_changed, w)
     w.apply_settings = MethodType(TrackinWidget.apply_settings, w)
-    w.tracking_settings = TrackingSettings(on_change=w.settings_changed, on_apply=w.apply_settings)
+    w.show_new_proposal = MethodType(TrackinWidget.show_new_proposal, w)
+    w.set_auto_resolve = MethodType(TrackinWidget.set_auto_resolve, w)
+    w.resolve = MethodType(TrackinWidget.resolve, w)
+    w.refresh_stats = MethodType(TrackinWidget.refresh_solver_controls, w)
+    w.tracking_settings = TrackingSettings(on_change=w.settings_changed, on_apply=w.apply_settings,
+                                           on_auto_resolve=w.set_auto_resolve, on_resolve=w.resolve)
     return w

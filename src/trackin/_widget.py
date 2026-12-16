@@ -13,7 +13,7 @@ from ._interaction import show_messages, use_proposed_track
 from ._layers import update_image
 from ._session_files import ElidedPathLabel, SessionFilesPanel
 from ._navigation import Navigator
-from ._settings import TrackingSettings
+from ._settings import TrackingSettings, confirm_slow_tracker
 from ._viewer_setup import initialize_viewer
 from .core.session import Session
 
@@ -101,7 +101,9 @@ class TrackinWidget(QWidget):
         # The tracker and its settings (linking distance, frames skipped, ...),
         # used when detections are loaded, and changed later with Apply
         self.tracking_settings = TrackingSettings(on_change=self.settings_changed,
-                                                  on_apply=self.apply_settings)
+                                                  on_apply=self.apply_settings,
+                                                  on_auto_resolve=self.set_auto_resolve,
+                                                  on_resolve=self.resolve)
         layout.addWidget(self.tracking_settings.native)
 
         # The Detections and Connections counts, shown once there is a graph
@@ -126,7 +128,8 @@ class TrackinWidget(QWidget):
 
     def refresh_stats(self):
         """Show the current number of detections and connections, or hide
-        the counts when no detections file is loaded."""
+        the counts when no detections file is loaded; and bring the re-solve
+        controls up to date."""
         state = self.state
         loaded = state.csv_loaded
         if loaded:
@@ -139,6 +142,14 @@ class TrackinWidget(QWidget):
                                      + (f" ({gaps} across gaps)" if gaps else ""))
         self.dets_label.setVisible(loaded)
         self.conns_label.setVisible(loaded)
+        self.refresh_solver_controls()
+
+    def refresh_solver_controls(self):
+        """Show the re-solve controls if the tracker in use has them, with
+        whether its tracks are outdated."""
+        session = self.state.session
+        deferrable = self.state.csv_loaded and session.tracker.deferrable
+        self.tracking_settings.show_solver_state(deferrable, deferrable and session.solution_outdated)
 
     def settings_changed(self):
         """Enable Apply only when detections are loaded and the tracker and
@@ -161,6 +172,8 @@ class TrackinWidget(QWidget):
         old = self.state.session.tracker
         if (name, params) == (old.name, old.params):
             return      # nothing to change; re-proposing would only throw away the track being edited
+        if not confirm_slow_tracker(name, params):
+            return
         try:
             messages = self.state.session.set_tracker(name, params)
         except RuntimeError as e:
@@ -169,14 +182,38 @@ class TrackinWidget(QWidget):
             return
         if name != old.name:
             show_info(f"Switched to {self.state.session.tracker.label or name}.")
+        self.show_new_proposal(messages)
+        self.settings_changed()        # Apply off again: these settings are now in use
+
+    def show_new_proposal(self, messages):
+        """Show the session's new proposed track, from frame 0, and the
+        messages that came with it."""
         show_messages(messages)
         use_proposed_track(self)
         self.state.current_frame = 0
         self.navigator.image_slider.image_index.value = self.state.current_frame
         update_image(self)
         self.refresh_stats()
-        self.settings_changed()        # Apply off again: these settings are now in use
         self.focus()
+
+    def set_auto_resolve(self, on):
+        """Solve again after every edit, or only patch the tracks until
+        resolve(). Turning it on solves again if the tracks are outdated, and
+        shows the new proposed track. Before detections are loaded there is
+        nothing to do: the checkbox is read when they are."""
+        if not self.state.csv_loaded:
+            return
+        session = self.state.session
+        was_outdated = session.solution_outdated
+        session.auto_resolve = on
+        if was_outdated:
+            self.show_new_proposal(session.propose())
+
+    def resolve(self):
+        """Re-solve or Shift+R: if the tracks are outdated, solve again and
+        show the new proposed track."""
+        if self.state.csv_loaded and self.state.session.solution_outdated:
+            self.show_new_proposal(self.state.session.resolve())
 
     def update_file_paths_display(self):
         """Show the output files' paths once a detections file is loaded,

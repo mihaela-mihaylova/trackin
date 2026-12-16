@@ -6,6 +6,7 @@ from magicgui.widgets import FloatSlider
 import numpy as np
 import pandas as pd
 from napari.components import ViewerModel
+from qtpy.QtWidgets import QMessageBox
 from skimage.io import imsave
 
 import trackin._interaction as _interaction
@@ -20,7 +21,7 @@ from trackin.core.scoring import LinkingParams
 from trackin.core.session import Session
 from trackin.core.trackers import available_trackers
 from trackin.core.trackers.viterbi import ViterbiTracker
-from trackin._settings import TrackingSettings
+from trackin._settings import TrackingSettings, confirm_slow_tracker
 from trackin._loading import add_white_border
 from trackin.core.io import check_and_add_displ_cols, generate_upd_track_filename, write_leftover_file
 from trackin.plugin_state import PluginState
@@ -260,7 +261,8 @@ def test_refresh_stats_shows_the_counts_only_when_detections_are_loaded(qapp):
     detections are loaded, and show the session's numbers once they are."""
     parent = widget.QWidget()  # never shown, so the labels open no window
     stand_in = SimpleNamespace(state=PluginState(),
-                               dets_label=widget.QLabel(parent), conns_label=widget.QLabel(parent))
+                               dets_label=widget.QLabel(parent), conns_label=widget.QLabel(parent),
+                               refresh_solver_controls=lambda: None)
 
     widget.TrackinWidget.refresh_stats(stand_in)
     assert stand_in.dets_label.isHidden() and stand_in.conns_label.isHidden()
@@ -1114,6 +1116,16 @@ def test_u_key_is_bound():
     assert any(str(k) == "U" for k in viewer.keymap)
 
 
+def test_shift_r_key_resolves():
+    """Setting up the viewer binds Shift+R to the widget's resolve."""
+    viewer, w1, w2 = _two_widgets_on_one_viewer()
+    calls = []
+    w2.resolve = lambda: calls.append(1)
+    shift_r = next(f for k, f in viewer.keymap.items() if str(k) == "Shift+R")
+    shift_r(viewer)
+    assert calls == [1]
+
+
 def test_accept_writes_the_session_and_combined_files(tmp_path):
     """The session no longer writes files itself: after Shift-Q, the plugin
     appends the accepted track to the session file (numbered 1, 2, ...) and,
@@ -1287,7 +1299,8 @@ def test_settings_controls_are_built_from_linking_params(qapp):
     (0-10), a choice of score, and a checkbox, ticked, for linking
     detections added by hand; they give back the default settings, and
     Apply starts off."""
-    settings = TrackingSettings(on_change=lambda: None, on_apply=lambda: None)
+    settings = TrackingSettings(on_change=lambda: None, on_apply=lambda: None,
+                                on_auto_resolve=lambda on: None, on_resolve=lambda: None)
     distance, gap, score, link_added = settings.controls
     assert (distance.name, distance.label) == ("max_distance", "max linking distance (px)")
     assert (distance.min, distance.max, distance.value) == (1, 200, 40)
@@ -1335,7 +1348,8 @@ def test_connections_show_how_many_jump_across_gaps(qapp):
     """The Connections count says how many of the connections jump over a
     frame without a detection, and says nothing when none do."""
     parent = widget.QWidget()  # never shown, so the labels open no window
-    stand_in = SimpleNamespace(dets_label=widget.QLabel(parent), conns_label=widget.QLabel(parent))
+    stand_in = SimpleNamespace(dets_label=widget.QLabel(parent), conns_label=widget.QLabel(parent),
+                               refresh_solver_controls=lambda: None)
     for max_gap, ending in ((0, ""), (1, " (1 across gaps)")):
         stand_in.state = PluginState()
         stand_in.state.session = Session(TrackingProblem(Detections(gap_frames())), max_gap=max_gap)
@@ -1507,6 +1521,128 @@ def test_a_tracker_that_cannot_run_here_is_marked_and_refused(more_trackers, two
     _loading.open_detections(two_cells_widget, str(tmp_path / "detections.csv"))
     assert len(shown) == 1 and "requires their_package" in shown[0]
     assert state.session is session
+
+
+def use_mincost(w):
+    """Choose min-cost in the drop-down and click Apply."""
+    w.tracking_settings.algorithm.value = "mincost"
+    w.tracking_settings.apply_button.native.click()
+
+
+def test_resolve_controls_are_shown_for_global_solvers_only(two_cells_widget):
+    """The re-solve controls are hidden for Viterbi and without detections,
+    and shown for min-cost, with the checkbox on and Re-solve off."""
+    panel = two_cells_widget.tracking_settings
+    assert panel.solver_controls.native.isHidden()  # viterbi re-proposes by itself
+    use_mincost(two_cells_widget)
+    assert not panel.solver_controls.native.isHidden()
+    assert panel.auto_resolve.value
+    assert not panel.resolve_button.enabled
+    two_cells_widget.clear_detections_and_tracks()
+    assert panel.solver_controls.native.isHidden()
+
+
+def test_with_auto_resolve_off_edits_wait_for_resolve(two_cells_widget):
+    """With the checkbox off, deleting a detection leaves the tracks
+    outdated, and the widget says so; Re-solve solves again, and shows the
+    new proposed track from frame 0."""
+    w = two_cells_widget
+    state, panel = w.state, w.tracking_settings
+    use_mincost(w)
+    panel.auto_resolve.value = False
+    assert state.session.auto_resolve is False
+
+    # the deleted detection's successor loses its link: that needs a re-solve
+    _interaction.delete_detection(w, w.viewer.layers["detections"], use_key=True)
+    assert state.session.solution_outdated
+    assert panel.resolve_button.enabled
+    assert panel.resolve_status.value
+
+    state.current_frame = 1
+    panel.resolve_button.native.click()
+    assert not state.session.solution_outdated
+    assert not panel.resolve_button.enabled
+    assert not panel.resolve_status.value
+    assert state.track == state.session.proposal
+    assert state.current_frame == 0
+
+
+def test_turning_auto_resolve_on_resolves(two_cells_widget):
+    """Turning the checkbox on solves outdated tracks again; with nothing
+    outdated, it keeps the track being edited."""
+    w = two_cells_widget
+    state, panel = w.state, w.tracking_settings
+    use_mincost(w)
+    panel.auto_resolve.value = False
+    _interaction.delete_detection(w, w.viewer.layers["detections"], use_key=True)
+    assert state.session.solution_outdated
+    panel.auto_resolve.value = True
+    assert not state.session.solution_outdated
+    assert not panel.resolve_button.enabled
+
+    state.track[1] = -1
+    edited = list(state.track)
+    panel.auto_resolve.value = False
+    panel.auto_resolve.value = True
+    assert state.track == edited
+
+
+def test_auto_resolve_setting_is_used_when_detections_are_loaded(tmp_path):
+    """The checkbox set before any detections are loaded is used when they
+    are; resolve with nothing outdated does nothing."""
+    w = stand_in_widget(ViewerModel())
+    w.tracking_settings.auto_resolve.value = False
+    w.resolve()
+    load_gap_cell(w, tmp_path)
+    assert w.state.session.auto_resolve is False
+    track = w.state.track
+    w.resolve()
+    assert w.state.track is track
+
+
+@pytest.fixture
+def slow_warnings(monkeypatch):
+    """Answers the warning before a slow MaxSAT solve with No, or with
+    answers["answer"]; answers["shown"] counts how often it was shown."""
+    answers = {"answer": QMessageBox.No, "shown": 0}
+
+    def question(*args):
+        answers["shown"] += 1
+        return answers["answer"]
+
+    monkeypatch.setattr("trackin._settings.QMessageBox.question", question)
+    return answers
+
+
+def test_only_maxsat_with_frames_skipped_warns(slow_warnings):
+    """Only MaxSAT with frames skipped asks before it solves, and goes on
+    only after Yes."""
+    assert confirm_slow_tracker("sat", LinkingParams())
+    assert confirm_slow_tracker("mincost", LinkingParams(max_gap=1))
+    assert slow_warnings["shown"] == 0
+    assert not confirm_slow_tracker("sat", LinkingParams(max_gap=1))
+    slow_warnings["answer"] = QMessageBox.Yes
+    assert confirm_slow_tracker("sat", LinkingParams(max_gap=1))
+    assert slow_warnings["shown"] == 2
+
+
+@pytest.mark.skipif(available_trackers()["sat"].availability() is not None, reason="needs python-sat")
+def test_answering_no_to_the_maxsat_warning_changes_nothing(slow_warnings, two_cells_widget, tmp_path):
+    """After No, Apply keeps the tracker in use and stays on, and loading
+    keeps the dataset that is open; after Yes, MaxSAT is used."""
+    w = two_cells_widget
+    state, panel = w.state, w.tracking_settings
+    session = state.session
+    panel.algorithm.value = "sat"
+    panel.controls.max_gap.value = 1
+    panel.apply_button.native.click()
+    assert session.tracker.name == "viterbi"
+    assert panel.apply_button.enabled
+    _loading.open_detections(w, str(tmp_path / "detections.csv"))
+    assert state.session is session
+    slow_warnings["answer"] = QMessageBox.Yes
+    panel.apply_button.native.click()
+    assert session.tracker.name == "sat"
 
 
 def test_detections_are_loaded_with_the_chosen_algorithm(tmp_path):

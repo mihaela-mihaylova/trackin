@@ -48,6 +48,7 @@ def show_help():
                 ("Shift+Z", "Delete the current segment (up to the current frame)"),
                 ("X", "Delete all outgoing connections from the current node"),
                 ("U", "Take the current frame's detection off the track, leaving a gap (the detection stays)"),
+                ("Shift+R", "Re-solve outdated tracks (Min-cost flow and MaxSAT, with \"Re-solve after every edit\" off)"),
             ],
         )
         + "</div>"

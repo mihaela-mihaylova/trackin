@@ -1,11 +1,14 @@
 """The tracking settings in the widget: a drop-down to choose the tracker, a
 control for each of its settings (the fields of its Params), built from the
-field's description, and an Apply button."""
+field's description, and an Apply button. Below them, for trackers that
+solve all tracks at once, whether to solve again after every edit, and a
+Re-solve button."""
 
 import dataclasses
 import typing
 
-from magicgui.widgets import ComboBox, Container, FloatSlider, PushButton, Slider, create_widget
+from magicgui.widgets import CheckBox, ComboBox, Container, FloatSlider, Label, PushButton, Slider, create_widget
+from qtpy.QtWidgets import QMessageBox
 
 from .core.trackers import available_trackers
 
@@ -31,12 +34,28 @@ def _control_for(field, annotation, value):
     return create_widget(value=value, annotation=annotation, name=field.name, label=label)
 
 
+def confirm_slow_tracker(name, params):
+    """Ask before MaxSAT solves with frames skipped, as napari does not
+    respond until it is done. Returns whether to go on; always True for
+    other trackers and settings."""
+    if name != "sat" or params.max_gap == 0:
+        return True
+    answer = QMessageBox.question(
+        None, "MaxSAT Can Be Slow",
+        "With frames skipped, MaxSAT can take minutes or longer, and napari does not respond until it is done.\n\n"
+        "Min-cost flow also finds a global optimum and is usually faster.\n\nUse MaxSAT anyway?",
+        QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+    return answer == QMessageBox.Yes
+
+
 class TrackingSettings:
     """The drop-down with the trackers, a control for each setting of the
-    chosen one, and Apply. `on_change()` runs after any of them changes,
-    `on_apply()` when Apply is clicked."""
+    chosen one, and Apply; then the re-solve controls. `on_change()` runs
+    after the tracker or a setting changes, `on_apply()` when Apply is
+    clicked, `on_auto_resolve(on)` when the re-solve checkbox is clicked
+    (it needs no Apply), and `on_resolve()` when Re-solve is clicked."""
 
-    def __init__(self, on_change, on_apply):
+    def __init__(self, on_change, on_apply, on_auto_resolve, on_resolve):
         self.on_change = on_change
         self.trackers = available_trackers()
         choices = []
@@ -53,7 +72,23 @@ class TrackingSettings:
         self.apply_button.tooltip = "Track with these settings from now on, keeping all edits, and propose a new track"
         self.apply_button.enabled = False
         self.apply_button.changed.connect(lambda *_: on_apply())
-        self.container = Container(widgets=[self.algorithm, self.controls, self.apply_button])
+
+        self.auto_resolve = CheckBox(text="Re-solve after every edit", value=True)
+        self.auto_resolve.tooltip = (
+            "Find the best tracks again after each edit that may change them.\n"
+            "Turn off to only patch the tracks after edits (valid, but maybe not the best)\n"
+            "and re-solve when you choose.")
+        self.auto_resolve.changed.connect(lambda value: on_auto_resolve(bool(value)))
+        self.resolve_button = PushButton(text="Re-solve")
+        self.resolve_button.tooltip = "Find the best tracks for all edits so far and propose a new track (Shift+R)"
+        self.resolve_button.enabled = False
+        self.resolve_button.changed.connect(lambda *_: on_resolve())
+        self.resolve_status = Label(value="")
+        self.resolve_status.native.setStyleSheet("color: #ff4d4d;")  # a red that is readable on napari's dark theme
+        self.solver_controls = Container(widgets=[self.auto_resolve, self.resolve_button, self.resolve_status],
+                                         labels=False)
+        self.solver_controls.visible = False
+        self.container = Container(widgets=[self.algorithm, self.controls, self.apply_button, self.solver_controls])
 
     def _algorithm_changed(self):
         self._build_controls()
@@ -84,6 +119,13 @@ class TrackingSettings:
         ValueError for invalid values."""
         name = self.algorithm.value
         return name, self.trackers[name].Params(**{control.name: control.value for control in self.controls})
+
+    def show_solver_state(self, deferrable, outdated):
+        """Show the re-solve controls only for a tracker whose re-solving can
+        be put off, and whether its tracks are outdated."""
+        self.solver_controls.visible = deferrable
+        self.resolve_button.enabled = outdated
+        self.resolve_status.value = "Tracks are outdated" if outdated else ""
 
     def show(self, name, params):
         """Show this tracker and these settings, e.g. those still in use."""

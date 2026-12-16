@@ -18,6 +18,7 @@ from .core.io import (
 )
 from ._interaction import show_messages, use_proposed_track
 from ._layers import update_image
+from ._settings import confirm_slow_tracker
 from .core.session import Session
 
 
@@ -139,8 +140,11 @@ def open_detections(w, csv_path):
     csv_data = check_and_add_displ_cols(new_csv_data)
     # tracked with the tracker and settings shown in the widget
     tracker, params = w.tracking_settings.selection()
+    if not confirm_slow_tracker(tracker, params):
+        return
     try:
-        session = Session.from_dataframe(csv_data, n_frames=len(w.state.images), params=params, tracker=tracker)
+        session = Session.from_dataframe(csv_data, n_frames=len(w.state.images), params=params, tracker=tracker,
+                                         auto_resolve=w.tracking_settings.auto_resolve.value)
     except RuntimeError as e:
         # the tracker cannot run here, e.g. a package it needs is missing
         QMessageBox.critical(None, "Detections Not Loaded", str(e))
