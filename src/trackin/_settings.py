@@ -31,8 +31,11 @@ def _control_for(field, annotation, value):
     if annotation in (int, float):
         limits = {k: meta[k] for k in ("min", "max", "step") if k in meta}
         if meta.get("widget") == "slider" and "min" in limits and "max" in limits:
-            slider = FloatSlider if annotation is float else Slider
-            return slider(value=value, name=field.name, label=label, readout=True, **limits)
+            # a slider for decimals stops between the steps, so it is only used
+            # when the steps are not whole numbers
+            if all(float(limit).is_integer() for limit in limits.values()):
+                return Slider(value=round(value), name=field.name, label=label, readout=True, **limits)
+            return FloatSlider(value=value, name=field.name, label=label, readout=True, **limits)
         return create_widget(value=value, annotation=annotation, name=field.name, label=label,
                              options={**NUMBER_RANGE, **limits})
     return create_widget(value=value, annotation=annotation, name=field.name, label=label)

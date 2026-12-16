@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 import pytest
-from magicgui.widgets import FloatSlider
+from magicgui.widgets import Slider
 
 import numpy as np
 import pandas as pd
@@ -1388,14 +1388,14 @@ def two_cells_widget(tmp_path):
 
 def test_tracker_panel_builds_widgets_from_params(qapp):
     """The controls are built from the settings: a slider for the linking
-    distance with its label and range, whose value the settings follow, and
+    distance, in whole pixels, with its label and range, whose value the settings follow, and
     which is kept when another algorithm is chosen; nothing to apply to
     before detections are loaded."""
     w = stand_in_widget(ViewerModel())
     panel = w.tracking_settings
     assert [x.name for x in panel.controls] == ["max_distance", "max_gap", "score_func", "link_added_detections"]
     slider = panel.controls.max_distance
-    assert isinstance(slider, FloatSlider)
+    assert isinstance(slider, Slider)  # whole pixels only
     assert slider.label == "Max linking distance (px)"
     assert (slider.min, slider.max, slider.value) == (1.0, 200.0, 40.0)
     slider.value = 25
