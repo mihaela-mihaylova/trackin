@@ -1,8 +1,8 @@
 import os
 from functools import partial
 from magicgui import magicgui
-from qtpy.QtWidgets import QWidget, QVBoxLayout, QLabel, QPushButton
-from qtpy.QtCore import Qt
+from qtpy.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
+from qtpy.QtCore import QSize, Qt
 import napari
 import numpy as np
 from napari.utils.notifications import show_error, show_info
@@ -11,11 +11,48 @@ from . import _loading
 from ._help_dialog import show_help
 from ._interaction import show_messages, use_proposed_track
 from ._layers import update_image
-from ._session_files import ElidedPathLabel, SessionFilesPanel
+from ._session_files import SessionFilesPanel
 from ._navigation import Navigator
 from ._settings import TrackingSettings, confirm_slow_tracker
 from ._viewer_setup import initialize_viewer
 from .core.session import Session
+
+class ScrollArea(QScrollArea):
+    """Scrolls its content up and down when it does not fit, and is always
+    wide enough for it. Keys are left to the viewer's shortcuts (the arrow
+    keys change the frame, not the scroll position)."""
+
+    def __init__(self, content):
+        super().__init__()
+        self.setWidget(content)
+        self.setWidgetResizable(True)
+        self.setFrameShape(QFrame.NoFrame)
+        self.setFocusPolicy(Qt.NoFocus)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+
+    def minimumSizeHint(self):
+        width = self.widget().minimumSizeHint().width() + self.verticalScrollBar().sizeHint().width()
+        return QSize(width, super().minimumSizeHint().height())
+
+    def sizeHint(self):
+        return QSize(self.minimumSizeHint().width(), self.widget().sizeHint().height())
+
+    def keyPressEvent(self, event):
+        event.ignore()
+
+
+def as_section(widget):
+    """Give the widget a slightly different background, with round corners, to
+    set it apart from the other sections. Returns the widget."""
+    widget.setObjectName("section")
+    widget.setAttribute(Qt.WA_StyledBackground)
+    # .QWidget: only the plain containers inside, not the buttons and boxes
+    widget.setStyleSheet("#section { background-color: rgba(128, 128, 128, 30); border-radius: 6px; }"
+                         "#section .QWidget, #section QLabel, #section QCheckBox, #section QSlider"
+                         " { background-color: transparent; }")
+    widget.layout().setContentsMargins(10, 10, 10, 10)
+    return widget
+
 
 class TrackinWidget(QWidget):
     """Dock widget for the plugin interface. napari's dock-widget injection
@@ -34,7 +71,12 @@ class TrackinWidget(QWidget):
         self.navigator = Navigator(self)
         initialize_viewer(self)
 
-        layout = QVBoxLayout(self)  # Create a vertical layout
+        # Everything is in a scroll area, so that nothing is cut off when the
+        # window is small
+        content = QWidget()
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(12, 12, 20, 0)  # room on the right for the scroll bar
+        layout.setSpacing(14)
 
         # Small round help button, opens a dialog listing keyboard/mouse shortcuts
         help_button = QPushButton("?")
@@ -82,21 +124,13 @@ class TrackinWidget(QWidget):
             "tframe, y, x, displ_y, displ_x, track_no.\n"
             "Any further columns (e.g. label, area) are kept."
         )
+        load_row = QHBoxLayout()
+        load_row.setSpacing(6)
         for button in (self.load_images_button, self.load_detections_button, self.add_track_file_button):
-            layout.addWidget(button.native)
-
-        # Shows the loaded track file's name once "Add Track File" succeeds,
-        # since that success is otherwise only reported via a transient toast
-        self.track_file_label = ElidedPathLabel()
-        self.track_file_label.setStyleSheet("color: gray; font-style: italic;")
-        layout.addWidget(self.track_file_label)
-
-        layout.addWidget(self.navigator.image_slider.native)  # Add the slider widget
-
-        # The Session Files panel with the output files' paths, hidden until a
-        # detections file is loaded; update_file_paths_display() fills it in
-        self.session_files = SessionFilesPanel()
-        layout.addWidget(self.session_files)
+            button.margins = (0, 0, 0, 0)
+            load_row.addWidget(button.native)
+        layout.addLayout(load_row)
+        layout.addSpacing(8)
 
         # The tracker and its settings (linking distance, frames skipped, ...),
         # used when detections are loaded, and changed later with Apply
@@ -104,23 +138,37 @@ class TrackinWidget(QWidget):
                                                   on_apply=self.apply_settings,
                                                   on_auto_resolve=self.set_auto_resolve,
                                                   on_resolve=self.resolve)
-        layout.addWidget(self.tracking_settings.native)
+        layout.addWidget(as_section(self.tracking_settings.native))
 
-        # The Detections and Connections counts, shown once there is a graph
+        layout.addWidget(as_section(self.navigator.image_slider.native))  # Add the slider widget
+
+        # The Session Files panel with the output files' paths, hidden until a
+        # detections file is loaded; update_file_paths_display() fills it in
+        self.session_files = SessionFilesPanel()
+        layout.addWidget(as_section(self.session_files))
+        layout.addStretch()
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(ScrollArea(content))
+
+        # The Detections and Connections counts, shown once there is a graph;
+        # below the scroll area, so that they are always visible
         self.dets_label = QLabel()
         self.conns_label = QLabel()
-        layout.addWidget(self.dets_label)
-        layout.addWidget(self.conns_label)
+        counts_row = QHBoxLayout()
+        counts_row.setContentsMargins(13, 8, 20, 12)
+        counts_row.addWidget(self.dets_label)
+        counts_row.addWidget(self.conns_label)
+        counts_row.addStretch()
+        outer.addLayout(counts_row)
         self.refresh_stats()
-
-        # Set layout to the widget
-        self.setLayout(layout)
 
         # Set focus policy and initially focus the widget
         self.setFocusPolicy(Qt.StrongFocus)
         self.setFocus()
-        self.viewer.window.qt_viewer.dockLayerList.setVisible(False)
-        self.viewer.window.qt_viewer.dockLayerControls.setVisible(False)
+        self.viewer.window._qt_viewer.dockLayerList.setVisible(False)
+        self.viewer.window._qt_viewer.dockLayerControls.setVisible(False)
 
     def focus(self):
         """Move keyboard focus back to the widget so shortcuts keep working."""
@@ -216,17 +264,22 @@ class TrackinWidget(QWidget):
             self.show_new_proposal(self.state.session.resolve())
 
     def update_file_paths_display(self):
-        """Show the output files' paths once a detections file is loaded,
+        """Show the files' paths once a detections file is loaded,
         or hide the Session Files panel when there is none."""
         state = self.state
         if not state.csv_loaded:
             self.session_files.hide_all()
             return
-        combined = (os.path.join(state.output_folder, state.combined_file)
-                    if state.max_prior_track_id is not None else None)
+        track_file, combined = None, None
+        if state.max_prior_track_id is not None:
+            track_file = state.track_file
+            combined = os.path.join(state.output_folder, state.combined_file)
         self.session_files.show_paths(
+            state.images_folder,
+            state.detections_file,
             os.path.join(state.output_folder, state.leftover_file),
             os.path.join(state.output_folder, state.session_file),
+            track_file,
             combined,
         )
 
@@ -252,9 +305,6 @@ class TrackinWidget(QWidget):
 
         # There are no detections now, so nothing to show in the Session Files panel
         self.session_files.hide_all()
-
-        # The "Track file loaded: ..." label belongs to the previous dataset too
-        self.track_file_label.set_path("")
 
         # There is no graph now, so this hides the widget's counts
         self.refresh_stats()

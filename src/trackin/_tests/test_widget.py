@@ -282,9 +282,8 @@ def test_clear_detections_and_tracks_resets_plugin_state_and_ui():
     refreshed = []
     w.refresh_stats = lambda: refreshed.append(True)
 
-    # the track file label and the Session Files panel as after a prior load
-    w.track_file_label.set_path("Track file loaded: old_tracks.csv")
-    w.session_files.show_paths("/old/upd.csv", "/old/session.csv", "/old/combined.csv")
+    # the Session Files panel as after a prior load
+    w.session_files.show_paths("/old/images", "/old/cells.csv", "/old/upd.csv", "/old/session.csv", "/old/tracks.csv", "/old/combined.csv")
 
     # Seed state as if a full session (images, detections, and a loaded
     # track file) had already happened for the *previous* dataset
@@ -295,6 +294,8 @@ def test_clear_detections_and_tracks_resets_plugin_state_and_ui():
     w.state.session.accepted = [[0], [0], [0]]  # three tracks accepted before
     w.state.session_file = "track_session_old_20250101_000000.csv"
     w.state.leftover_file = "upd_old_20250101_000000.csv"
+    w.state.detections_file = "/old/cells.csv"
+    w.state.track_file = "/old/tracks.csv"
     w.state.combined_file = "with_new_tracks_added_old_20250101_000000.csv"
     w.state.combined_extra_columns = ["label"]
     w.state.output_folder = "/old/dataset"
@@ -317,7 +318,8 @@ def test_clear_detections_and_tracks_resets_plugin_state_and_ui():
     assert w.state.n_detections_shown is None
     assert w.state.n_connections_shown is None
 
-    assert w.track_file_label.full_path == ""
+    assert w.state.detections_file == ''
+    assert w.state.track_file == ''
 
     # There is no graph left, so the widget's counts are refreshed to hide them
     assert len(refreshed) == 1
@@ -327,7 +329,6 @@ def test_clear_detections_and_tracks_resets_plugin_state_and_ui():
     # is loaded.
     panel = w.session_files
     assert panel.isHidden()
-    assert panel.leftover_row.isHidden() and panel.session_row.isHidden() and panel.combined_row.isHidden()
     assert panel.content.isHidden()
     assert panel.header.text() == "▸ Session Files"
 
@@ -466,20 +467,31 @@ def test_update_file_paths_display_auto_expands_session_files_panel(tmp_path, lo
 
 
 def test_session_files_panel_shows_and_hides_its_rows(qapp):
-    """The Session Files panel shows the leftover and session files' rows,
-    the combined file's row only when there is one, and hides everything
-    again when there are no output files."""
+    """The Session Files panel shows the loaded images folder and detections
+    file and the leftover and session files; the track file and the combined
+    file only when there is a track file; and hides everything again when
+    there are no files."""
     panel = widget.SessionFilesPanel()
     assert panel.isHidden()
 
-    panel.show_paths("/data/upd.csv", "/data/session.csv")
+    panel.show_paths("/data/images", "/data/cells.csv", "/data/upd.csv", "/data/session.csv")
     assert not panel.isHidden() and not panel.content.isHidden()
-    assert not panel.leftover_row.isHidden() and not panel.session_row.isHidden()
-    assert panel.combined_row.isHidden()
+    assert panel.images_path_field.full_path == "/data/images"
+    assert panel.detections_path_field.full_path == "/data/cells.csv"
+    assert panel.leftover_path_field.full_path == "/data/upd.csv"
+    assert panel.session_path_field.full_path == "/data/session.csv"
+    assert panel.track_file_path_field.isHidden() and panel.combined_row.isHidden()
 
-    panel.show_paths("/data/upd.csv", "/data/session.csv", "/data/combined.csv")
-    assert not panel.combined_row.isHidden()
+    panel.show_paths("/data/images", "/data/cells.csv", "/data/upd.csv", "/data/session.csv",
+                     "/data/tracks.csv", "/data/combined.csv")
+    assert not panel.track_file_path_field.isHidden() and not panel.combined_row.isHidden()
+    assert panel.track_file_path_field.full_path == "/data/tracks.csv"
     assert panel.combined_path_field.full_path == "/data/combined.csv"
+    # a row shows the file's name, and the full path on hover
+    panel.combined_path_field.resize(400, 20)
+    panel.combined_path_field.set_path("/data/combined.csv")
+    assert panel.combined_path_field.text() == "combined.csv"
+    assert panel.combined_path_field.toolTip() == "/data/combined.csv"
 
     panel.header.click()  # closes the panel's rows
     assert panel.content.isHidden() and panel.header.text() == "▸ Session Files"
@@ -488,7 +500,6 @@ def test_session_files_panel_shows_and_hides_its_rows(qapp):
 
     panel.hide_all()
     assert panel.isHidden()
-    assert panel.leftover_row.isHidden() and panel.session_row.isHidden() and panel.combined_row.isHidden()
 
 
 def test_update_image_draws_detections_of_file_without_track_no(tmp_path):
@@ -1200,7 +1211,7 @@ def test_open_detections_names_the_output_files_after_the_whole_file_name(tmp_pa
 def test_open_track_file_writes_the_combined_file(tmp_path):
     """open_track_file adds a track file without a dialog: it writes the
     combined file next to the detections file, numbers new tracks after
-    the file's highest track number and shows the file's name."""
+    the file's highest track number and shows the file's path."""
     images_folder, detections_file = write_dataset(tmp_path, "tframe,y,x\n0,10,10\n1,10,11\n", n_frames=2)
     w = stand_in_widget(ViewerModel())
     _loading.open_images_folder(w, str(images_folder))
@@ -1212,7 +1223,10 @@ def test_open_track_file_writes_the_combined_file(tmp_path):
 
     assert w.state.max_prior_track_id == 4
     assert (tmp_path / w.state.combined_file).exists()
-    assert w.track_file_label.full_path == "Track file loaded: earlier_tracks.csv"
+    assert not w.session_files.track_file_path_field.isHidden()
+    assert w.session_files.images_path_field.full_path == str(images_folder)
+    assert w.session_files.detections_path_field.full_path == str(detections_file)
+    assert w.session_files.track_file_path_field.full_path == str(track_file)
 
 
 def test_cancelled_dialogs_load_nothing(tmp_path, monkeypatch):
@@ -1302,12 +1316,12 @@ def test_settings_controls_are_built_from_linking_params(qapp):
     settings = TrackingSettings(on_change=lambda: None, on_apply=lambda: None,
                                 on_auto_resolve=lambda on: None, on_resolve=lambda: None)
     distance, gap, score, link_added = settings.controls
-    assert (distance.name, distance.label) == ("max_distance", "max linking distance (px)")
+    assert (distance.name, distance.label) == ("max_distance", "Max linking distance (px)")
     assert (distance.min, distance.max, distance.value) == (1, 200, 40)
-    assert (gap.name, gap.label) == ("max_gap", "max frames skipped")
+    assert (gap.name, gap.label) == ("max_gap", "Max frames skipped")
     assert (gap.min, gap.max, gap.value) == (0, 10, 0)
-    assert (score.name, score.label, score.value) == ("score_func", "score", "squared")
-    assert (link_added.name, link_added.label, link_added.value) == ("link_added_detections", "link added detections", True)
+    assert (score.name, score.label, score.value) == ("score_func", "Score", "squared")
+    assert (link_added.name, link_added.label, link_added.value) == ("link_added_detections", "Link added detections", True)
     assert settings.selection() == ("viterbi", LinkingParams())
     assert not settings.apply_button.enabled
 
@@ -1382,7 +1396,7 @@ def test_tracker_panel_builds_widgets_from_params(qapp):
     assert [x.name for x in panel.controls] == ["max_distance", "max_gap", "score_func", "link_added_detections"]
     slider = panel.controls.max_distance
     assert isinstance(slider, FloatSlider)
-    assert slider.label == "max linking distance (px)"
+    assert slider.label == "Max linking distance (px)"
     assert (slider.min, slider.max, slider.value) == (1.0, 200.0, 40.0)
     slider.value = 25
     panel.algorithm.value = "mincost"  # the controls are built again, with the values shown

@@ -7,13 +7,16 @@ Re-solve button."""
 import dataclasses
 import typing
 
+from magicgui.application import use_app
 from magicgui.widgets import CheckBox, ComboBox, Container, FloatSlider, Label, PushButton, Slider, create_widget
+from qtpy.QtCore import Qt
 from qtpy.QtWidgets import QMessageBox
 
 from .core.trackers import available_trackers
 
 DEFAULT_TRACKER = "viterbi"
 NUMBER_RANGE = {"min": -1e12, "max": 1e12}
+BUTTON_WIDTH = 150
 
 
 def _control_for(field, annotation, value):
@@ -22,6 +25,7 @@ def _control_for(field, annotation, value):
     control otherwise (a drop-down for a choice such as the score)."""
     meta = field.metadata
     label = meta.get("label", field.name.replace("_", " "))
+    label = label[:1].upper() + label[1:]
     if meta.get("unit"):
         label += f" ({meta['unit']})"
     if annotation in (int, float):
@@ -64,7 +68,8 @@ class TrackingSettings:
             if cls.availability() is not None:
                 label += " (unavailable)"
             choices.append((label, name))
-        self.algorithm = ComboBox(label="Algorithm", choices=choices, value=DEFAULT_TRACKER)
+        self.algorithm_label = Label(value="Algorithm")
+        self.algorithm = ComboBox(choices=choices, value=DEFAULT_TRACKER)
         self.algorithm.changed.connect(lambda *_: self._algorithm_changed())
         self.controls = Container(labels=True)
         self._build_controls()
@@ -85,10 +90,22 @@ class TrackingSettings:
         self.resolve_button.changed.connect(lambda *_: on_resolve())
         self.resolve_status = Label(value="")
         self.resolve_status.native.setStyleSheet("color: #ff4d4d;")  # a red that is readable on napari's dark theme
-        self.solver_controls = Container(widgets=[self.auto_resolve, self.resolve_button, self.resolve_status],
-                                         labels=False)
+        resolve_row = Container(widgets=[self.auto_resolve, self.resolve_button], layout="horizontal", labels=False)
+        self.solver_controls = Container(widgets=[resolve_row, self.resolve_status], labels=False)
         self.solver_controls.visible = False
-        self.container = Container(widgets=[self.algorithm, self.controls, self.apply_button, self.solver_controls])
+        # no labels here: an empty one would indent the groups
+        algorithm_row = Container(widgets=[self.algorithm_label, self.algorithm], layout="horizontal", labels=False)
+        self.container = Container(widgets=[algorithm_row, self.controls, self.apply_button, self.solver_controls],
+                                   labels=False)
+        for container in (self.container, algorithm_row, self.controls, resolve_row, self.solver_controls):
+            container.margins = (0, 0, 0, 0)
+            container.native.layout().setSpacing(14)
+        algorithm_row.native.layout().setSpacing(10)  # as between the settings' labels and controls
+        # the two buttons below each other on the right
+        for button in (self.apply_button, self.resolve_button):
+            button.native.setFixedWidth(BUTTON_WIDTH)
+        self.container.native.layout().setAlignment(self.apply_button.native, Qt.AlignRight)
+        self.solver_controls.margins = (0, 10, 0, 0)  # apart from the settings
 
     def _algorithm_changed(self):
         self._build_controls()
@@ -109,6 +126,11 @@ class TrackingSettings:
             control = _control_for(f, hints[f.name], shown.get(f.name, getattr(defaults, f.name)))
             control.changed.connect(lambda *_: self.on_change())
             self.controls.append(control)
+        # as wide as the settings' labels, so that the drop-down lines up with
+        # their controls (a checkbox has its text beside it instead)
+        text_width = use_app().get_obj("get_text_width")
+        self.algorithm_label.min_width = max(
+            (text_width(control.label) for control in self.controls if not isinstance(control, CheckBox)), default=0)
 
     @property
     def native(self):

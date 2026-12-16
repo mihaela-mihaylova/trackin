@@ -98,6 +98,7 @@ def open_images_folder(w, folder_path):
     w.state.images, w.state.image_files = new_images, new_image_files
     w.state.current_frame = 0
     w.state.images_loaded = True
+    w.state.images_folder = folder_path
     if w.state.images:
         w.viewer.layers.clear()
         w.viewer.add_image(w.state.images[w.state.current_frame], name=os.path.basename(w.state.image_files[w.state.current_frame]))
@@ -161,6 +162,7 @@ def open_detections(w, csv_path):
     w.state.session_file = f'track_session_{csv_filename}_{timestamp}.csv'
     # name for file where leftover positions are preserved
     w.state.leftover_file = f'upd_{csv_filename}_{timestamp}.csv'
+    w.state.detections_file = csv_path
     w.state.output_folder = os.path.dirname(csv_path)
     # create the empty session file, where accepted tracks are saved
     with open(os.path.join(w.state.output_folder, w.state.session_file), "w") as f:
@@ -223,14 +225,10 @@ def open_track_file(w, csv_path):
         else:
             show_info("Track File Added. \n The track file has been successfully added. New tracks will be added to the existing tracks.")
 
+        w.state.track_file = csv_path
         w.state.combined_file = upd_track_file
         w.state.combined_extra_columns = combined_extra_columns
         w.state.max_prior_track_id = max_track_no
-
-        w.track_file_label.set_path(f"Track file loaded: {os.path.basename(csv_path)}")
-        # set_path() defaults the tooltip to the same string as the
-        # display text; override it with the actual full path instead
-        w.track_file_label.setToolTip(csv_path)
 
         w.update_file_paths_display()
 
