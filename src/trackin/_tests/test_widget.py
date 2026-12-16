@@ -1,3 +1,4 @@
+from dataclasses import dataclass, field
 from types import SimpleNamespace
 import pytest
 from magicgui.widgets import FloatSlider
@@ -17,6 +18,8 @@ from trackin.core.detection import Detection, Detections
 from trackin.core.problem import TrackingProblem
 from trackin.core.scoring import LinkingParams
 from trackin.core.session import Session
+from trackin.core.trackers import available_trackers
+from trackin.core.trackers.viterbi import ViterbiTracker
 from trackin._settings import TrackingSettings
 from trackin._loading import add_white_border
 from trackin.core.io import check_and_add_displ_cols, generate_upd_track_filename, write_leftover_file
@@ -1292,7 +1295,7 @@ def test_settings_controls_are_built_from_linking_params(qapp):
     assert (gap.min, gap.max, gap.value) == (0, 10, 0)
     assert (score.name, score.label, score.value) == ("score_func", "score", "squared")
     assert (link_added.name, link_added.label, link_added.value) == ("link_added_detections", "link added detections", True)
-    assert settings.selection() == LinkingParams()
+    assert settings.selection() == ("viterbi", LinkingParams())
     assert not settings.apply_button.enabled
 
 
@@ -1357,8 +1360,9 @@ def two_cells_widget(tmp_path):
 
 def test_tracker_panel_builds_widgets_from_params(qapp):
     """The controls are built from the settings: a slider for the linking
-    distance with its label and range, whose value the settings follow;
-    nothing to apply to before detections are loaded."""
+    distance with its label and range, whose value the settings follow, and
+    which is kept when another algorithm is chosen; nothing to apply to
+    before detections are loaded."""
     w = stand_in_widget(ViewerModel())
     panel = w.tracking_settings
     assert [x.name for x in panel.controls] == ["max_distance", "max_gap", "score_func", "link_added_detections"]
@@ -1367,7 +1371,9 @@ def test_tracker_panel_builds_widgets_from_params(qapp):
     assert slider.label == "max linking distance (px)"
     assert (slider.min, slider.max, slider.value) == (1.0, 200.0, 40.0)
     slider.value = 25
-    assert panel.selection().max_distance == 25
+    panel.algorithm.value = "mincost"  # the controls are built again, with the values shown
+    name, params = panel.selection()
+    assert name == "mincost" and params.max_distance == 25
     assert not panel.apply_button.enabled  # nothing to apply to before detections are loaded
 
 
@@ -1392,6 +1398,125 @@ def test_distance_slider_applies_on_click(two_cells_widget):
     assert state.session.stats()["connections"] == 4
     assert state.current_frame == 0
     assert not panel.apply_button.enabled
+
+
+def test_switching_algorithm_keeps_fixed_segment(two_cells_widget):
+    """A link fixed with W, which no tracker would choose, is kept when
+    another algorithm is applied; Apply is then off again."""
+    widget = two_cells_widget
+    state, panel = widget.state, widget.tracking_settings
+    swapped = [state.track[0], 1 - state.track[1], state.track[2]]
+    state.track = list(swapped)
+    state.current_frame = 1
+    _interaction.saveSegment(widget)
+
+    panel.algorithm.value = "mincost"
+    assert state.session.tracker.name == "viterbi"  # only applied on click
+    assert panel.apply_button.enabled
+    panel.apply_button.native.click()
+    assert state.session.tracker.name == "mincost"
+    assert state.track[:2] == swapped[:2]
+    assert not panel.apply_button.enabled
+
+
+def test_failed_switch_shows_the_algorithm_still_in_use(two_cells_widget, monkeypatch):
+    """If the tracker cannot be used, the drop-down and the settings go back
+    to those in use, and the track being edited is kept."""
+    widget = two_cells_widget
+    state, panel = widget.state, widget.tracking_settings
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("solver missing")
+
+    monkeypatch.setattr(state.session, "set_tracker", fail)
+    errors = []
+    monkeypatch.setattr("trackin._widget.show_error", errors.append)
+    track = list(state.track)
+    panel.algorithm.value = "mincost"
+    panel.controls.max_distance.value = 25
+    panel.apply_button.native.click()
+    assert errors == ["solver missing"]
+    assert panel.selection() == ("viterbi", LinkingParams())
+    assert state.session.tracker.name == "viterbi"
+    assert state.track == track
+    assert not panel.apply_button.enabled
+
+
+@dataclass
+class ExtraParams(LinkingParams):
+    """The usual settings and one more."""
+    penalty: int = field(default=3, metadata={"label": "penalty", "min": 0, "max": 9})
+
+
+class ExtraTracker(ViterbiTracker):
+    """Viterbi with a setting of its own."""
+    name = "extra"
+    label = "Extra"
+    Params = ExtraParams
+
+
+class MissingPackageTracker(ViterbiTracker):
+    """A tracker that needs a package that is not installed."""
+    name = "missing"
+    label = "Missing"
+
+    @classmethod
+    def availability(cls):
+        return "requires their_package"
+
+
+@pytest.fixture
+def more_trackers(monkeypatch):
+    """Adds ExtraTracker and MissingPackageTracker to trackin's trackers."""
+    trackers = {**available_trackers(), "extra": ExtraTracker, "missing": MissingPackageTracker}
+    monkeypatch.setattr("trackin._settings.available_trackers", lambda: trackers)
+    monkeypatch.setattr("trackin.core.trackers.registry.available_trackers", lambda: trackers)
+
+
+def test_a_trackers_own_setting_is_shown_only_for_that_tracker(more_trackers, two_cells_widget):
+    """Choosing a tracker with a setting of its own shows a control for it,
+    at its default, and Apply uses its value; choosing another tracker
+    takes the control away. The other settings keep their values."""
+    state, panel = two_cells_widget.state, two_cells_widget.tracking_settings
+    usual = [control.name for control in panel.controls]
+    panel.controls.max_distance.value = 25
+    panel.algorithm.value = "extra"
+    assert [control.name for control in panel.controls] == [*usual, "penalty"]
+    assert panel.controls.penalty.value == 3
+    panel.controls.penalty.value = 5
+    panel.apply_button.native.click()
+    assert state.session.tracker.params == ExtraParams(max_distance=25, penalty=5)
+    panel.algorithm.value = "viterbi"
+    assert [control.name for control in panel.controls] == usual
+    assert panel.selection() == ("viterbi", LinkingParams(max_distance=25))
+
+
+def test_a_tracker_that_cannot_run_here_is_marked_and_refused(more_trackers, two_cells_widget, tmp_path, monkeypatch):
+    """A tracker that misses a package is marked in the drop-down, with the
+    reason as its tooltip. Loading detections with it shows the reason and
+    keeps the dataset that is open."""
+    state, panel = two_cells_widget.state, two_cells_widget.tracking_settings
+    labels = [panel.algorithm.native.itemText(i) for i in range(panel.algorithm.native.count())]
+    assert "Missing (unavailable)" in labels and "Extra" in labels
+    panel.algorithm.value = "missing"
+    assert panel.algorithm.tooltip == "requires their_package"
+
+    shown = []
+    monkeypatch.setattr(_loading.QMessageBox, "critical", lambda parent, title, text: shown.append(text))
+    session = state.session
+    _loading.open_detections(two_cells_widget, str(tmp_path / "detections.csv"))
+    assert len(shown) == 1 and "requires their_package" in shown[0]
+    assert state.session is session
+
+
+def test_detections_are_loaded_with_the_chosen_algorithm(tmp_path):
+    """The algorithm chosen before any detections are loaded is used when
+    they are."""
+    w = stand_in_widget(ViewerModel())
+    w.tracking_settings.algorithm.value = "mincost"
+    load_gap_cell(w, tmp_path)
+    assert w.state.session.tracker.name == "mincost"
+    assert not w.tracking_settings.apply_button.enabled
 
 
 def test_unchanged_parameters_keep_the_edited_track(two_cells_widget):

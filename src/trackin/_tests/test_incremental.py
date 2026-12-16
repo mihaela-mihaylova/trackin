@@ -139,6 +139,42 @@ def test_deferred_solution_stays_valid_until_resolved(name, max_gap):
 
 
 @pytest.mark.parametrize("name", GLOBAL_SOLVERS)
+def test_auto_resolve_is_kept_when_switching_tracker(name):
+    """auto_resolve off, set while Viterbi (which ignores it) is in use,
+    still holds for a global solver that takes over."""
+    session = Session(random_session(random.Random(0), tracked=False).problem, tracker="viterbi", auto_resolve=False)
+    assert not session.solution_outdated  # viterbi never is
+    session.set_tracker(name)
+    assert session.tracker.auto_resolve is False
+
+
+@pytest.mark.parametrize("name", GLOBAL_SOLVERS)
+def test_the_session_resolves_and_proposes_again(name):
+    """With auto_resolve off, an edit leaves the session's tracks outdated;
+    resolve(), or turning auto_resolve on, makes them the best again, and
+    resolve() proposes the best track."""
+    session = session_with(random.Random(3), name, LinkingParams(max_distance=25))
+    session.auto_resolve = False
+
+    def delete_second_of_a_track():
+        track = next(t for t in session.tracker.solve() if sum(i >= 0 for i in t) >= 3)
+        session.delete_detection(*[(t, i) for t, i in enumerate(track) if i >= 0][1])
+
+    delete_second_of_a_track()
+    assert session.solution_outdated
+    session.resolve()
+    assert not session.solution_outdated
+    assert session.proposal == session.tracker.propose_track()
+    check_like_fresh(session)
+
+    delete_second_of_a_track()
+    assert session.solution_outdated
+    session.auto_resolve = True
+    assert not session.solution_outdated
+    check_like_fresh(session)
+
+
+@pytest.mark.parametrize("name", GLOBAL_SOLVERS)
 @pytest.mark.parametrize("max_gap", [0, 2])
 def test_edits_that_keep_the_best_tracks_solve_nothing(name, max_gap):
     """W on the proposal, X where it ends anyway, and accepting it keep the

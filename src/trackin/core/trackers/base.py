@@ -22,6 +22,9 @@ class Tracker:
 
     name = ""
     label = ""
+    # the tracker's settings: LinkingParams, or a dataclass built on it that
+    # adds settings of the tracker's own; the widget shows a control for each
+    Params = LinkingParams
     # whether re-solving after edits can be put off (auto_resolve, outdated,
     # resolve); see GlobalSolverTracker
     deferrable = False
@@ -29,19 +32,22 @@ class Tracker:
     outdated = False
 
     def __init_subclass__(cls, **kwargs):
-        """A tracker without propose_track and without solve is refused as
-        soon as it is defined."""
+        """A tracker without propose_track and without solve, or whose Params
+        are not built on LinkingParams, is refused as soon as it is
+        defined."""
         super().__init_subclass__(**kwargs)
         if cls.propose_track is Tracker.propose_track and cls.solve is Tracker.solve:
             raise TypeError(f"{cls.__name__} must implement propose_track() or solve()")
+        if not issubclass(cls.Params, LinkingParams):
+            raise TypeError(f"{cls.__name__}.Params must extend LinkingParams")
 
     def __init__(self, problem, params=None, **kwargs):
         """A tracker for `problem` with the tracking settings `params` (by
-        default LinkingParams()). Single settings can also be given by name,
+        default its Params()). Single settings can also be given by name,
         e.g. max_gap=1: on their own they make the settings, and with
         `params` they replace those fields of it."""
         if params is None:
-            params = LinkingParams(**kwargs)
+            params = self.Params(**kwargs)
         elif kwargs:
             params = dataclasses.replace(params, **kwargs)
         self.problem = problem

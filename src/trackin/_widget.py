@@ -5,6 +5,7 @@ from qtpy.QtWidgets import QWidget, QVBoxLayout, QLabel, QPushButton
 from qtpy.QtCore import Qt
 import napari
 import numpy as np
+from napari.utils.notifications import show_error, show_info
 from .plugin_state import PluginState
 from . import _loading
 from ._help_dialog import show_help
@@ -97,7 +98,7 @@ class TrackinWidget(QWidget):
         self.session_files = SessionFilesPanel()
         layout.addWidget(self.session_files)
 
-        # The tracking settings (linking distance, frames skipped, score),
+        # The tracker and its settings (linking distance, frames skipped, ...),
         # used when detections are loaded, and changed later with Apply
         self.tracking_settings = TrackingSettings(on_change=self.settings_changed,
                                                   on_apply=self.apply_settings)
@@ -140,24 +141,35 @@ class TrackinWidget(QWidget):
         self.conns_label.setVisible(loaded)
 
     def settings_changed(self):
-        """Enable Apply only when detections are loaded and the settings
-        shown are valid and differ from those in use."""
+        """Enable Apply only when detections are loaded and the tracker and
+        settings shown are valid and differ from those in use."""
         try:
             shown = self.tracking_settings.selection()
         except ValueError:
             shown = None
+        tracker = self.state.session.tracker
         self.tracking_settings.apply_button.enabled = (
             self.state.csv_loaded and shown is not None
-            and shown != self.state.session.tracker.params)
+            and shown != (tracker.name, tracker.params))
 
     def apply_settings(self):
-        """Track with the settings shown from now on, keeping all edits, and
-        show the new proposed track from frame 0, as it may differ from the
-        old one in any frame."""
-        params = self.tracking_settings.selection()
-        if params == self.state.session.tracker.params:
+        """Track with the tracker and settings shown from now on, keeping all
+        edits, and show the new proposed track from frame 0, as it may differ
+        from the old one in any frame. If the tracker cannot be used, say why
+        and show the one still in use."""
+        name, params = self.tracking_settings.selection()
+        old = self.state.session.tracker
+        if (name, params) == (old.name, old.params):
             return      # nothing to change; re-proposing would only throw away the track being edited
-        show_messages(self.state.session.set_params(params))
+        try:
+            messages = self.state.session.set_tracker(name, params)
+        except RuntimeError as e:
+            show_error(str(e))
+            self.tracking_settings.show(old.name, old.params)
+            return
+        if name != old.name:
+            show_info(f"Switched to {self.state.session.tracker.label or name}.")
+        show_messages(messages)
         use_proposed_track(self)
         self.state.current_frame = 0
         self.navigator.image_slider.image_index.value = self.state.current_frame

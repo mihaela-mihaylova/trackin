@@ -136,13 +136,18 @@ def open_detections(w, csv_path):
     if frames_error:
         QMessageBox.critical(None, "Detections Not Loaded", frames_error)
         return
+    csv_data = check_and_add_displ_cols(new_csv_data)
+    # tracked with the tracker and settings shown in the widget
+    tracker, params = w.tracking_settings.selection()
+    try:
+        session = Session.from_dataframe(csv_data, n_frames=len(w.state.images), params=params, tracker=tracker)
+    except RuntimeError as e:
+        # the tracker cannot run here, e.g. a package it needs is missing
+        QMessageBox.critical(None, "Detections Not Loaded", str(e))
+        return
     if w.state.csv_loaded:
         w.clear_detections_and_tracks()
-
-    csv_data = check_and_add_displ_cols(new_csv_data)
-    # tracked with the settings shown in the widget
-    w.state.session = Session.from_dataframe(csv_data, n_frames=len(w.state.images),
-                                             params=w.tracking_settings.selection())
+    w.state.session = session
     w.settings_changed()
 
     csv_filename = file_stem(csv_path)

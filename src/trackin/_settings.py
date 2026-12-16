@@ -1,13 +1,15 @@
-"""The tracking settings in the widget: a control for each field of
-LinkingParams, built from the field's description, and an Apply button."""
+"""The tracking settings in the widget: a drop-down to choose the tracker, a
+control for each of its settings (the fields of its Params), built from the
+field's description, and an Apply button."""
 
 import dataclasses
 import typing
 
-from magicgui.widgets import Container, FloatSlider, PushButton, Slider, create_widget
+from magicgui.widgets import ComboBox, Container, FloatSlider, PushButton, Slider, create_widget
 
-from .core.scoring import LinkingParams
+from .core.trackers import available_trackers
 
+DEFAULT_TRACKER = "viterbi"
 NUMBER_RANGE = {"min": -1e12, "max": 1e12}
 
 
@@ -30,27 +32,61 @@ def _control_for(field, annotation, value):
 
 
 class TrackingSettings:
-    """A control for each tracking setting, and Apply. `on_change()` runs
-    after any control changes, `on_apply()` when Apply is clicked."""
+    """The drop-down with the trackers, a control for each setting of the
+    chosen one, and Apply. `on_change()` runs after any of them changes,
+    `on_apply()` when Apply is clicked."""
 
     def __init__(self, on_change, on_apply):
-        hints = typing.get_type_hints(LinkingParams)
-        defaults = LinkingParams()
+        self.on_change = on_change
+        self.trackers = available_trackers()
+        choices = []
+        for name, cls in self.trackers.items():
+            label = cls.label or name
+            if cls.availability() is not None:
+                label += " (unavailable)"
+            choices.append((label, name))
+        self.algorithm = ComboBox(label="Algorithm", choices=choices, value=DEFAULT_TRACKER)
+        self.algorithm.changed.connect(lambda *_: self._algorithm_changed())
         self.controls = Container(labels=True)
-        for f in dataclasses.fields(LinkingParams):
-            control = _control_for(f, hints[f.name], getattr(defaults, f.name))
-            control.changed.connect(lambda *_: on_change())
-            self.controls.append(control)
+        self._build_controls()
         self.apply_button = PushButton(text="Apply")
         self.apply_button.tooltip = "Track with these settings from now on, keeping all edits, and propose a new track"
         self.apply_button.enabled = False
         self.apply_button.changed.connect(lambda *_: on_apply())
-        self.container = Container(widgets=[self.controls, self.apply_button])
+        self.container = Container(widgets=[self.algorithm, self.controls, self.apply_button])
+
+    def _algorithm_changed(self):
+        self._build_controls()
+        self.on_change()
+
+    def _build_controls(self):
+        """Make a control for each setting of the chosen tracker. A setting
+        that was shown before keeps its value; another starts at its
+        default."""
+        cls = self.trackers[self.algorithm.value]
+        # what the tracker is missing, if it cannot run here
+        self.algorithm.tooltip = cls.availability() or ""
+        shown = {control.name: control.value for control in self.controls}
+        hints = typing.get_type_hints(cls.Params)
+        defaults = cls.Params()
+        self.controls.clear()
+        for f in dataclasses.fields(cls.Params):
+            control = _control_for(f, hints[f.name], shown.get(f.name, getattr(defaults, f.name)))
+            control.changed.connect(lambda *_: self.on_change())
+            self.controls.append(control)
 
     @property
     def native(self):
         return self.container.native
 
     def selection(self):
-        """The settings shown; raises ValueError for invalid values."""
-        return LinkingParams(**{control.name: control.value for control in self.controls})
+        """The name of the chosen tracker and the settings shown; raises
+        ValueError for invalid values."""
+        name = self.algorithm.value
+        return name, self.trackers[name].Params(**{control.name: control.value for control in self.controls})
+
+    def show(self, name, params):
+        """Show this tracker and these settings, e.g. those still in use."""
+        self.algorithm.value = name
+        for control in self.controls:
+            control.value = getattr(params, control.name)

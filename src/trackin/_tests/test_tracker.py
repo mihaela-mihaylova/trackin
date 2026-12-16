@@ -25,6 +25,18 @@ def test_a_tracker_must_propose_tracks_or_solve():
             name = "none"
 
 
+def test_a_trackers_settings_must_include_the_usual_ones():
+    """A tracker whose Params are not built on LinkingParams is refused as
+    soon as it is defined."""
+    with pytest.raises(TypeError, match="LinkingParams"):
+        class OtherSettings(Tracker):
+            name = "other_settings"
+            Params = dict
+
+            def solve(self):
+                return []
+
+
 def test_a_tracker_that_only_solves_proposes_its_best_track():
     """A tracker with only solve proposes the track of solve with the
     largest gain: A, with two links, rather than B, with one."""

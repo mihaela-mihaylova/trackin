@@ -113,6 +113,44 @@ def test_a_tracker_that_cannot_run_here_is_refused_with_the_reason():
         create_tracker(MissingPackageTracker, make_problem())
 
 
+@pytest.mark.parametrize("tracker, error", [("does-not-exist", KeyError), (MissingPackageTracker, RuntimeError)])
+def test_set_tracker_keeps_the_old_tracker_on_error(tracker, error):
+    """If the tracker to switch to is unknown, or cannot run here, the
+    session keeps the old one, which still hears of edits."""
+    session = Session(make_problem())
+    session.propose()
+    old = session.tracker
+    with pytest.raises(error):
+        session.set_tracker(tracker)
+    assert session.tracker is old
+    session.delete_detection(1, 0)
+    session.propose()
+    assert session.proposal == [0, -1]
+
+
+def test_set_tracker_with_new_params_proposes_again():
+    """Settings given to set_tracker are used for the next proposal: the
+    detections are 10 px apart, so with a limit of 5 they are separate
+    tracks."""
+    session = Session(make_problem())
+    session.propose()
+    assert session.proposal == [0, 0]
+    assert session.set_tracker("viterbi", max_distance=5) == []
+    assert session.proposal in ([0, -1], [-1, 0])
+
+
+def test_set_tracker_uses_the_defaults_for_settings_not_given():
+    """Switching tracker does not keep the settings in use: those not given
+    have their default values. set_params keeps the others."""
+    session = Session(make_problem(), max_distance=60, max_gap=1)
+    session.set_tracker("mincost")
+    assert session.tracker.params == LinkingParams()
+    session.set_tracker("mincost", max_distance=30)
+    assert session.tracker.params == LinkingParams(max_distance=30)
+    session.set_params(max_gap=1)
+    assert session.tracker.params == LinkingParams(max_distance=30, max_gap=1)
+
+
 def test_the_trackers_can_be_imported_from_the_trackers_package():
     """Tracker and the registry functions are importable from
     trackin.core.trackers."""

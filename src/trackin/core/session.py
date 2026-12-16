@@ -19,16 +19,18 @@ class Session:
     Each action tells the problem what the user did; the tracker hears of
     it from the problem, and is then asked for the next track."""
 
-    def __init__(self, problem=None, params=None, tracker="viterbi", **kwargs):
+    def __init__(self, problem=None, params=None, tracker="viterbi", auto_resolve=True, **kwargs):
         # the detections, with the detections file's extra columns (written
         # back out after the standard columns in every output file), and the
         # links fixed with W and tracks ended with X
         self.problem = problem if problem is not None else TrackingProblem(Detections())
+        # see the property auto_resolve
+        self._auto_resolve = bool(auto_resolve)
         # proposes the tracks: the tracker called `tracker` (e.g. "viterbi",
         # see trackers/registry.py), with the tracking settings `params` (by
         # default LinkingParams(); single settings can also be given by
         # name, see Tracker); keeps up to date with the problem by itself
-        self.tracker = create_tracker(tracker, self.problem, params, **kwargs)
+        self.tracker = self._create_tracker(tracker, params, **kwargs)
         # the proposed track: the detection's index in each frame, or -1
         self.proposal = []
         # the accepted tracks, in the order they were accepted: track number
@@ -59,8 +61,53 @@ class Session:
             params = dataclasses.replace(params, **kwargs)
         if params == self.tracker.params:
             return []
+        return self.set_tracker(type(self.tracker), params)
+
+    def set_tracker(self, tracker, params=None, **kwargs):
+        """Track with another tracker from now on (its name, e.g. "mincost",
+        or its class), keeping every edit made so far, and propose the next
+        track. The settings are given as for a new session: `params`, or
+        single settings by name; a setting that is not given has its default
+        value, not the one in use. (To change settings and keep the others,
+        see set_params.) If the new tracker cannot be made (e.g. a package it
+        needs is missing), the error is raised and the old tracker stays.
+        Returns the messages for the user, as propose_next."""
+        new = self._create_tracker(tracker, params, **kwargs)
         self.tracker.close()
-        self.tracker = create_tracker(type(self.tracker), self.problem, params)
+        self.tracker = new
+        return self.propose_next()
+
+    def _create_tracker(self, tracker, params, **kwargs):
+        """A tracker for the session's problem, with its auto_resolve."""
+        new = create_tracker(tracker, self.problem, params, **kwargs)
+        if new.deferrable:
+            new.auto_resolve = self._auto_resolve
+        return new
+
+    @property
+    def auto_resolve(self):
+        """Whether a global solver (min-cost, MaxSAT) solves again after
+        every edit that needs it. When off, such edits only patch its
+        tracks, which are then outdated until resolve(). Kept when the
+        tracker is switched; Viterbi ignores it."""
+        return self._auto_resolve
+
+    @auto_resolve.setter
+    def auto_resolve(self, value):
+        self._auto_resolve = bool(value)
+        if self.tracker.deferrable:
+            self.tracker.auto_resolve = self._auto_resolve
+
+    @property
+    def solution_outdated(self):
+        """Whether edits may have made the tracks not the best (only with
+        auto_resolve off)."""
+        return self.tracker.outdated
+
+    def resolve(self):
+        """Solve again if the tracks are outdated, and propose the next
+        track. Returns the messages for the user, as propose_next."""
+        self.tracker.resolve()
         return self.propose_next()
 
     @property

@@ -146,18 +146,18 @@ def test_added_detection_can_bridge_a_gap(name):
 
 
 @pytest.mark.parametrize("name", TRACKERS)
-def test_a_new_tracker_keeps_the_edits(name):
-    """Edits made with Viterbi are kept by any tracker that takes over the
-    problem: here a swap of the cells between frames 0 and 1, which is
+def test_switching_tracker_keeps_edits(name):
+    """Edits made with Viterbi are kept by any tracker the session switches
+    to: here a swap of the cells between frames 0 and 1, which is
     allowed but not the best, so only the fixed link keeps it."""
     session = Session(make_problem(ROWS), PARAMS)
     session.propose()
     draft = list(session.proposal)
     draft[1:3] = [1 - draft[1], 1 - draft[2]]
     session.save_segment_without_update(draft, upto=2)
-    session.tracker.close()
-    tracker = tracker_for(name, session.problem)
-    assert ((0, draft[0]), (1, draft[1])) in links_of(tracker.solve())
+    session.set_tracker(name, PARAMS)
+    assert session.tracker.name == name
+    assert ((0, draft[0]), (1, draft[1])) in links_of(session.tracker.solve())
 
 
 @pytest.mark.parametrize("max_gap", [0, 1])
