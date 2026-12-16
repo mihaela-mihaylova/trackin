@@ -250,10 +250,11 @@ def test_generate_upd_track_filename_multiple_dots_in_filename():
 
 class _FakeViewer:
     """Minimal stand-in for a napari viewer -- clear_detections_and_tracks()
-    only needs `layers` to support `in`, it never touches anything else."""
+    only needs `layers` to support `in`, and the text on the image."""
 
     def __init__(self):
         self.layers = {}
+        self.text_overlay = SimpleNamespace(visible=False)
 
 
 def test_refresh_stats_shows_the_counts_only_when_detections_are_loaded(qapp):
@@ -1313,7 +1314,7 @@ def test_settings_controls_are_built_from_linking_params(qapp):
     (0-10), a choice of score, and a checkbox, ticked, for linking
     detections added by hand; they give back the default settings, and
     Apply starts off."""
-    settings = TrackingSettings(on_change=lambda: None, on_apply=lambda: None,
+    settings = TrackingSettings(on_change=lambda name: None, on_apply=lambda: None,
                                 on_auto_resolve=lambda on: None, on_resolve=lambda: None)
     distance, gap, score, link_added = settings.controls
     assert (distance.name, distance.label) == ("max_distance", "Max linking distance (px)")
@@ -1405,27 +1406,135 @@ def test_tracker_panel_builds_widgets_from_params(qapp):
     assert not panel.apply_button.enabled  # nothing to apply to before detections are loaded
 
 
-def test_distance_slider_applies_on_click(two_cells_widget):
-    """A new linking distance is only used once Apply is clicked: at 40 px
-    each detection links to both detections of the next frame (8 links), at
-    15 px only to its own cell's (4 links)."""
+def test_distance_slider_previews_radius_and_applies_on_click(two_cells_widget):
+    """Moving the slider draws a circle of the linking distance around the
+    track's detection, which follows the slider; the distance is only used
+    once Apply is clicked, which clears the circle: at 40 px each detection
+    links to both detections of the next frame (8 links), at 15 px only to
+    its own cell's (4 links)."""
     widget = two_cells_widget
-    state, panel = widget.state, widget.tracking_settings
+    state, panel, layers = widget.state, widget.tracking_settings, widget.viewer.layers
     widget.navigator.next_image()
     widget.navigator.next_image()
     assert state.session.stats()["connections"] == 8  # 2 px along each cell, 20 px across
     assert not panel.apply_button.enabled
+    assert _layers.LINKING_RADIUS not in layers
 
     panel.controls.max_distance.value = 10
     assert state.session.tracker.params.max_distance == 40  # only applied on click
     assert panel.apply_button.enabled
+    d = state.session.detections[(2, state.track[2])]
+    radius = layers[_layers.LINKING_RADIUS]
+    assert radius.data.tolist() == [[d.y, d.x]]
+    assert radius.size.tolist() == [20]
+    assert layers.selection.active.name == "detections"  # clicks still reach the detections
 
-    panel.controls.max_distance.value = 15
+    panel.controls.max_distance.value = 15  # the circle follows the slider
+    assert radius.size.tolist() == [30]
+
     panel.apply_button.native.click()
     assert state.session.tracker.params.max_distance == 15
     assert state.session.stats()["connections"] == 4
     assert state.current_frame == 0
     assert not panel.apply_button.enabled
+    assert len(radius.data) == 0
+
+
+def test_radius_preview_follows_the_track_across_frames(two_cells_widget):
+    """In another frame the circle is drawn around the track's detection
+    there, and not at all in a frame where the track has none."""
+    widget = two_cells_widget
+    state = widget.state
+    widget.tracking_settings.controls.max_distance.value = 10
+    radius = widget.viewer.layers[_layers.LINKING_RADIUS]
+    state.track[1] = -1
+
+    widget.navigator.next_image()  # frame 1: the track has no detection here
+    assert len(radius.data) == 0
+    widget.navigator.next_image()
+    d = state.session.detections[(2, state.track[2])]
+    assert radius.data.tolist() == [[d.y, d.x]]
+
+
+def test_radius_is_centred_on_the_predicted_position(two_cells_widget, tmp_path):
+    """The circle's middle is where the detection is expected next: its
+    position plus its displacement."""
+    widget = two_cells_widget
+    displaced = tmp_path / "displaced.csv"
+    displaced.write_text("tframe,y,x,displ_y,displ_x\n0,10,10,3,4\n1,13,14,0,0\n")
+    _loading.open_detections(widget, str(displaced))
+    widget.tracking_settings.controls.max_distance.value = 10
+    assert widget.viewer.layers[_layers.LINKING_RADIUS].data.tolist() == [[13, 14]]
+
+
+def test_radius_preview_lingers_briefly_at_the_applied_value(two_cells_widget):
+    """Back at the distance in use there is nothing to apply, but the circle
+    stays until the timer is done."""
+    widget = two_cells_widget
+    panel = widget.tracking_settings
+    panel.controls.max_distance.value = 20
+    panel.controls.max_distance.value = 40  # back to the value in use
+    radius = widget.viewer.layers[_layers.LINKING_RADIUS]
+    assert len(radius.data) == 1
+    assert not panel.apply_button.enabled
+    widget.preview_timer.stop()  # as when its time is up
+    widget.preview_timer.timeout.emit()
+    assert len(radius.data) == 0
+    assert len(widget.viewer.layers[_layers.NEXT_FRAME].data) == 0
+
+
+def test_preview_shows_next_frame_detections_by_reachability(two_cells_widget):
+    """The next frame's detections are drawn as dotted circles, in one
+    color if the track's detection can be linked to them at the distance
+    shown, and in another if not; a text on the image explains them until Apply."""
+    widget = two_cells_widget
+    state, panel = widget.state, widget.tracking_settings
+    own = state.track[1]  # the same cell continues 2 px away; the other cell is 20 px away
+    frame = state.session.detections.frame(1)
+
+    def colors(*names):
+        return _layers.transform_color([_layers.REACHABLE_COLOR if name == "reachable" else _layers.UNREACHABLE_COLOR
+                                        for name in names for _ in _layers.RING])  # one for each dot
+
+    panel.controls.max_distance.value = 10
+    markers = widget.viewer.layers[_layers.NEXT_FRAME]
+    circles = markers.data.reshape(len(frame), len(_layers.RING), 2)
+    assert np.allclose(circles.mean(axis=1), [[d.y, d.x] for d in frame])
+    expected = ["reachable" if i == own else "unreachable" for i in (0, 1)]
+    assert np.allclose(markers.border_color, colors(*expected))
+    assert np.allclose(markers.face_color, colors(*expected))
+    assert widget.viewer.text_overlay.visible
+
+    panel.controls.max_distance.value = 30  # now the other cell is within reach too
+    assert np.allclose(markers.border_color, colors("reachable", "reachable"))
+    assert np.allclose(markers.face_color, colors("reachable", "reachable"))
+
+    panel.apply_button.native.click()
+    assert len(markers.data) == 0
+    assert not widget.viewer.text_overlay.visible
+
+
+def test_next_frame_markers_hidden_in_last_frame(two_cells_widget):
+    """In the last frame the circle is drawn, but there are no next
+    detections to show."""
+    widget = two_cells_widget
+    widget.navigator.next_image()
+    widget.navigator.next_image()
+    widget.tracking_settings.controls.max_distance.value = 10
+    layers = widget.viewer.layers
+    assert len(layers[_layers.LINKING_RADIUS].data) == 1
+    assert _layers.NEXT_FRAME not in layers or len(layers[_layers.NEXT_FRAME].data) == 0
+
+
+def test_next_frame_markers_respect_constraints(two_cells_widget):
+    """After X in frame 0 no link may leave the track's detection, so none
+    of the next detections are shown as within reach."""
+    widget = two_cells_widget
+    _interaction.deleteAllConnections(widget)
+    widget.tracking_settings.controls.max_distance.value = 25
+    markers = widget.viewer.layers[_layers.NEXT_FRAME]
+    assert len(markers.data) == 2 * len(_layers.RING)
+    assert np.allclose(markers.border_color, _layers.transform_color([_layers.UNREACHABLE_COLOR] * len(markers.data)))
 
 
 def test_switching_algorithm_keeps_fixed_segment(two_cells_widget):

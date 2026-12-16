@@ -2,7 +2,7 @@ import os
 from functools import partial
 from magicgui import magicgui
 from qtpy.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
-from qtpy.QtCore import QSize, Qt
+from qtpy.QtCore import QSize, Qt, QTimer
 import napari
 import numpy as np
 from napari.utils.notifications import show_error, show_info
@@ -10,12 +10,17 @@ from .plugin_state import PluginState
 from . import _loading
 from ._help_dialog import show_help
 from ._interaction import show_messages, use_proposed_track
-from ._layers import update_image
+from ._layers import draw_linking_preview, update_image
 from ._session_files import SessionFilesPanel
 from ._navigation import Navigator
 from ._settings import TrackingSettings, confirm_slow_tracker
 from ._viewer_setup import initialize_viewer
 from .core.session import Session
+
+# how long the linking distance stays drawn after its slider moved, in ms,
+# even when the slider is back at the distance in use
+PREVIEW_TIME = 1500
+
 
 class ScrollArea(QScrollArea):
     """Scrolls its content up and down when it does not fit, and is always
@@ -132,6 +137,11 @@ class TrackinWidget(QWidget):
         layout.addLayout(load_row)
         layout.addSpacing(8)
 
+        self.preview_timer = QTimer(self)
+        self.preview_timer.setSingleShot(True)
+        self.preview_timer.setInterval(PREVIEW_TIME)
+        self.preview_timer.timeout.connect(lambda: draw_linking_preview(self))
+
         # The tracker and its settings (linking distance, frames skipped, ...),
         # used when detections are loaded, and changed later with Apply
         self.tracking_settings = TrackingSettings(on_change=self.settings_changed,
@@ -199,9 +209,13 @@ class TrackinWidget(QWidget):
         deferrable = self.state.csv_loaded and session.tracker.deferrable
         self.tracking_settings.show_solver_state(deferrable, deferrable and session.solution_outdated)
 
-    def settings_changed(self):
+    def settings_changed(self, name=None):
         """Enable Apply only when detections are loaded and the tracker and
-        settings shown are valid and differ from those in use."""
+        settings shown are valid and differ from those in use; and draw or
+        clear the preview of the linking distance. `name` is the setting that
+        changed, if one did."""
+        if name == "max_distance":
+            self.preview_timer.start()
         try:
             shown = self.tracking_settings.selection()
         except ValueError:
@@ -210,6 +224,20 @@ class TrackinWidget(QWidget):
         self.tracking_settings.apply_button.enabled = (
             self.state.csv_loaded and shown is not None
             and shown != (tracker.name, tracker.params))
+        draw_linking_preview(self)
+
+    def preview_params(self):
+        """The settings shown, if their linking distance is to be drawn: while
+        it differs from the one in use, and for a moment after its slider
+        moved. None otherwise."""
+        if not self.state.csv_loaded:
+            return None
+        try:
+            _, params = self.tracking_settings.selection()
+        except ValueError:
+            return None
+        in_use = self.state.session.tracker.params.max_distance
+        return params if params.max_distance != in_use or self.preview_timer.isActive() else None
 
     def apply_settings(self):
         """Track with the tracker and settings shown from now on, keeping all
@@ -227,7 +255,10 @@ class TrackinWidget(QWidget):
         except RuntimeError as e:
             show_error(str(e))
             self.tracking_settings.show(old.name, old.params)
+            self.preview_timer.stop()
+            draw_linking_preview(self)
             return
+        self.preview_timer.stop()      # the new distance is in use: nothing to preview
         if name != old.name:
             show_info(f"Switched to {self.state.session.tracker.label or name}.")
         self.show_new_proposal(messages)

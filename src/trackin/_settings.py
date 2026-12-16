@@ -57,9 +57,9 @@ def confirm_slow_tracker(name, params):
 
 class TrackingSettings:
     """The drop-down with the trackers, a control for each setting of the
-    chosen one, and Apply; then the re-solve controls. `on_change()` runs
-    after the tracker or a setting changes, `on_apply()` when Apply is
-    clicked, `on_auto_resolve(on)` when the re-solve checkbox is clicked
+    chosen one, and Apply; then the re-solve controls. `on_change(name)`
+    runs after the tracker ("algorithm") or the setting `name` changes,
+    `on_apply()` when Apply is clicked, `on_auto_resolve(on)` when the re-solve checkbox is clicked
     (it needs no Apply), and `on_resolve()` when Re-solve is clicked."""
 
     def __init__(self, on_change, on_apply, on_auto_resolve, on_resolve):
@@ -112,7 +112,7 @@ class TrackingSettings:
 
     def _algorithm_changed(self):
         self._build_controls()
-        self.on_change()
+        self.on_change("algorithm")
 
     def _build_controls(self):
         """Make a control for each setting of the chosen tracker. A setting
@@ -127,7 +127,7 @@ class TrackingSettings:
         self.controls.clear()
         for f in dataclasses.fields(cls.Params):
             control = _control_for(f, hints[f.name], shown.get(f.name, getattr(defaults, f.name)))
-            control.changed.connect(lambda *_: self.on_change())
+            control.changed.connect(lambda *_, name=f.name: self.on_change(name))
             self.controls.append(control)
         # as wide as the settings' labels, so that the drop-down lines up with
         # their controls (a checkbox has its text beside it instead)

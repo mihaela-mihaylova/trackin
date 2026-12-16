@@ -1,11 +1,31 @@
 """Drawing the current frame: the image, the detections, the current
-track's point in this frame and the lines of the current track."""
+track's point in this frame, the lines of the current track, and the
+preview of the linking distance."""
 
 import os
 
 import numpy as np
 import pandas as pd
+from napari.utils.colormaps.standardize_color import transform_color
 from napari.utils.notifications import show_info
+
+from .core.scoring import link_matrices
+
+# the layers of the preview of the linking distance
+LINKING_RADIUS = "linking_radius"
+NEXT_FRAME = "next_frame_detections"
+# the preview's colors for detections that can be linked to, and that cannot
+REACHABLE_COLOR = "cyan"
+UNREACHABLE_COLOR = "orange"
+# shown on the image during the preview
+PREVIEW_TEXT = ("Large circle: max linking distance\n"
+                "Dotted circles: detections in the next frame\n"
+                "Cyan: can be linked to the current track\n"
+                "Orange: cannot be linked")
+# napari has no dotted lines, so a dotted circle is drawn as a ring of dots:
+# the positions of its dots around its middle (12 dots, 6 px away)
+ANGLES = np.linspace(0, 2 * np.pi, 12, endpoint=False)
+RING = 6 * np.column_stack([np.sin(ANGLES), np.cos(ANGLES)])
 
 
 def update_image(w):
@@ -42,6 +62,7 @@ def update_image(w):
                 'y': [d.y if d.active else -1000000 for d in frame_data],
                 'x': [d.x if d.active else -1000000 for d in frame_data],
             }))
+        draw_linking_preview(w)
 
 
 def overlay_points(w, frame_data):
@@ -163,3 +184,59 @@ def overlay_points(w, frame_data):
 
     # Set the points layer as active to enable further interactions
     w.viewer.layers.selection.active = points_layer
+
+
+def draw_linking_preview(w):
+    """Preview the linking distance while it is being changed.
+
+    A circle of that radius is drawn around where the current track's
+    detection in this frame is expected next (its position plus its
+    displacement), and the next frame's detections are shown as dotted
+    circles: cyan if the track's detection could be linked to them with the
+    settings shown and the user's edits, orange otherwise. A text on the
+    image explains them. Nothing is drawn when there is nothing to preview
+    or the track has no detection in this frame."""
+    params = w.preview_params()
+    frame, track, session = w.state.current_frame, w.state.track, w.state.session
+    circle, points, colors = np.empty((0, 2)), np.empty((0, 2)), []
+    if params is not None and track and frame < len(track) and track[frame] != -1:
+        d = session.detections[(frame, track[frame])]
+        circle = np.array([[d.y + d.displ_y, d.x + d.displ_x]])
+        if frame + 1 < session.detections.n_frames:
+            _, allowed, _ = link_matrices(session.problem, frame, params)
+            following = [(n.y, n.x, allowed[track[frame], i])
+                         for i, n in enumerate(session.detections.frame(frame + 1)) if n.active]
+            points = np.array([[y, x] for y, x, _ in following]).reshape(-1, 2)
+            colors = [REACHABLE_COLOR if reachable else UNREACHABLE_COLOR for _, _, reachable in following]
+    _show_circles(w.viewer, LINKING_RADIUS, circle, [2 * params.max_distance] if len(circle) else [],
+                  [REACHABLE_COLOR] * len(circle))
+    dots = np.array([point + dot for point in points for dot in RING]).reshape(-1, 2)
+    _show_circles(w.viewer, NEXT_FRAME, dots, [1] * len(dots), np.repeat(colors, len(RING)).tolist(), filled=True)
+    explanation = w.viewer.text_overlay
+    explanation.text = PREVIEW_TEXT
+    explanation.position = "top_left"
+    explanation.font_size = 14
+    explanation.visible = len(circle) > 0
+
+
+def _show_circles(viewer, name, centers, sizes, colors, filled=False):
+    """Draw circles, or dots if `filled`, in a layer of their own, which is
+    only looked at: the detections layer stays the active one, as it takes
+    the clicks."""
+    if name not in viewer.layers:
+        if len(centers):
+            viewer.add_points(centers, size=sizes, border_color=colors, name=name,
+                              face_color=colors if filled else 'transparent',
+                              border_width=1, border_width_is_relative=False)
+            viewer.layers.selection.active = viewer.layers['detections']
+        return
+    layer = viewer.layers[name]
+    if not np.array_equal(layer.data, centers):
+        layer.data = centers
+    if len(centers):
+        if not np.array_equal(layer.size, sizes):
+            layer.size = sizes
+        if not np.array_equal(layer.border_color, transform_color(colors)):
+            layer.border_color = colors
+        if filled and not np.array_equal(layer.face_color, transform_color(colors)):
+            layer.face_color = colors
