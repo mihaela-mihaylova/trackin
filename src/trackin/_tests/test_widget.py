@@ -1,10 +1,12 @@
+from dataclasses import dataclass, field
 from types import SimpleNamespace
 import pytest
-from magicgui.widgets import FloatSlider
+from magicgui.widgets import Slider
 
 import numpy as np
 import pandas as pd
 from napari.components import ViewerModel
+from qtpy.QtWidgets import QMessageBox
 from skimage.io import imsave
 
 import trackin._interaction as _interaction
@@ -17,7 +19,9 @@ from trackin.core.detection import Detection, Detections
 from trackin.core.problem import TrackingProblem
 from trackin.core.scoring import LinkingParams
 from trackin.core.session import Session
-from trackin._settings import TrackingSettings
+from trackin.core.trackers import available_trackers
+from trackin.core.trackers.viterbi import ViterbiTracker
+from trackin._settings import TrackingSettings, confirm_slow_tracker
 from trackin._loading import add_white_border
 from trackin.core.io import check_and_add_displ_cols, generate_upd_track_filename, write_leftover_file
 from trackin.plugin_state import PluginState
@@ -246,10 +250,11 @@ def test_generate_upd_track_filename_multiple_dots_in_filename():
 
 class _FakeViewer:
     """Minimal stand-in for a napari viewer -- clear_detections_and_tracks()
-    only needs `layers` to support `in`, it never touches anything else."""
+    only needs `layers` to support `in`, and the text on the image."""
 
     def __init__(self):
         self.layers = {}
+        self.text_overlay = SimpleNamespace(visible=False)
 
 
 def test_refresh_stats_shows_the_counts_only_when_detections_are_loaded(qapp):
@@ -257,7 +262,8 @@ def test_refresh_stats_shows_the_counts_only_when_detections_are_loaded(qapp):
     detections are loaded, and show the session's numbers once they are."""
     parent = widget.QWidget()  # never shown, so the labels open no window
     stand_in = SimpleNamespace(state=PluginState(),
-                               dets_label=widget.QLabel(parent), conns_label=widget.QLabel(parent))
+                               dets_label=widget.QLabel(parent), conns_label=widget.QLabel(parent),
+                               refresh_solver_controls=lambda: None)
 
     widget.TrackinWidget.refresh_stats(stand_in)
     assert stand_in.dets_label.isHidden() and stand_in.conns_label.isHidden()
@@ -277,9 +283,8 @@ def test_clear_detections_and_tracks_resets_plugin_state_and_ui():
     refreshed = []
     w.refresh_stats = lambda: refreshed.append(True)
 
-    # the track file label and the Session Files panel as after a prior load
-    w.track_file_label.set_path("Track file loaded: old_tracks.csv")
-    w.session_files.show_paths("/old/upd.csv", "/old/session.csv", "/old/combined.csv")
+    # the Session Files panel as after a prior load
+    w.session_files.show_paths("/old/images", "/old/cells.csv", "/old/upd.csv", "/old/session.csv", "/old/tracks.csv", "/old/combined.csv")
 
     # Seed state as if a full session (images, detections, and a loaded
     # track file) had already happened for the *previous* dataset
@@ -290,6 +295,8 @@ def test_clear_detections_and_tracks_resets_plugin_state_and_ui():
     w.state.session.accepted = [[0], [0], [0]]  # three tracks accepted before
     w.state.session_file = "track_session_old_20250101_000000.csv"
     w.state.leftover_file = "upd_old_20250101_000000.csv"
+    w.state.detections_file = "/old/cells.csv"
+    w.state.track_file = "/old/tracks.csv"
     w.state.combined_file = "with_new_tracks_added_old_20250101_000000.csv"
     w.state.combined_extra_columns = ["label"]
     w.state.output_folder = "/old/dataset"
@@ -312,7 +319,8 @@ def test_clear_detections_and_tracks_resets_plugin_state_and_ui():
     assert w.state.n_detections_shown is None
     assert w.state.n_connections_shown is None
 
-    assert w.track_file_label.full_path == ""
+    assert w.state.detections_file == ''
+    assert w.state.track_file == ''
 
     # There is no graph left, so the widget's counts are refreshed to hide them
     assert len(refreshed) == 1
@@ -322,7 +330,6 @@ def test_clear_detections_and_tracks_resets_plugin_state_and_ui():
     # is loaded.
     panel = w.session_files
     assert panel.isHidden()
-    assert panel.leftover_row.isHidden() and panel.session_row.isHidden() and panel.combined_row.isHidden()
     assert panel.content.isHidden()
     assert panel.header.text() == "▸ Session Files"
 
@@ -461,20 +468,31 @@ def test_update_file_paths_display_auto_expands_session_files_panel(tmp_path, lo
 
 
 def test_session_files_panel_shows_and_hides_its_rows(qapp):
-    """The Session Files panel shows the leftover and session files' rows,
-    the combined file's row only when there is one, and hides everything
-    again when there are no output files."""
+    """The Session Files panel shows the loaded images folder and detections
+    file and the leftover and session files; the track file and the combined
+    file only when there is a track file; and hides everything again when
+    there are no files."""
     panel = widget.SessionFilesPanel()
     assert panel.isHidden()
 
-    panel.show_paths("/data/upd.csv", "/data/session.csv")
+    panel.show_paths("/data/images", "/data/cells.csv", "/data/upd.csv", "/data/session.csv")
     assert not panel.isHidden() and not panel.content.isHidden()
-    assert not panel.leftover_row.isHidden() and not panel.session_row.isHidden()
-    assert panel.combined_row.isHidden()
+    assert panel.images_path_field.full_path == "/data/images"
+    assert panel.detections_path_field.full_path == "/data/cells.csv"
+    assert panel.leftover_path_field.full_path == "/data/upd.csv"
+    assert panel.session_path_field.full_path == "/data/session.csv"
+    assert panel.track_file_path_field.isHidden() and panel.combined_row.isHidden()
 
-    panel.show_paths("/data/upd.csv", "/data/session.csv", "/data/combined.csv")
-    assert not panel.combined_row.isHidden()
+    panel.show_paths("/data/images", "/data/cells.csv", "/data/upd.csv", "/data/session.csv",
+                     "/data/tracks.csv", "/data/combined.csv")
+    assert not panel.track_file_path_field.isHidden() and not panel.combined_row.isHidden()
+    assert panel.track_file_path_field.full_path == "/data/tracks.csv"
     assert panel.combined_path_field.full_path == "/data/combined.csv"
+    # a row shows the file's name, and the full path on hover
+    panel.combined_path_field.resize(400, 20)
+    panel.combined_path_field.set_path("/data/combined.csv")
+    assert panel.combined_path_field.text() == "combined.csv"
+    assert panel.combined_path_field.toolTip() == "/data/combined.csv"
 
     panel.header.click()  # closes the panel's rows
     assert panel.content.isHidden() and panel.header.text() == "▸ Session Files"
@@ -483,7 +501,6 @@ def test_session_files_panel_shows_and_hides_its_rows(qapp):
 
     panel.hide_all()
     assert panel.isHidden()
-    assert panel.leftover_row.isHidden() and panel.session_row.isHidden() and panel.combined_row.isHidden()
 
 
 def test_update_image_draws_detections_of_file_without_track_no(tmp_path):
@@ -1047,6 +1064,20 @@ def test_accept_and_delete_segment_write_the_leftover_file(tmp_path):
     assert leftover.read_text().splitlines() == ["tframe,y,x,displ_y,displ_x"]
 
 
+def test_after_the_last_track_is_accepted_no_track_is_drawn(tmp_path):
+    """Once the last track is accepted, nothing is proposed: the accepted
+    detection and the yellow track point are no longer drawn."""
+    w = load_dataset(tmp_path, "tframe,y,x\n0,10,10\n", n_frames=1)
+    assert w.state.track == [0]
+    assert len(w.viewer.layers["track_point"].data) == 1
+
+    _interaction.acceptTrack(w)  # Shift-Q
+    assert w.state.track is None
+    assert len(w.viewer.layers["track_point"].data) == 0
+    assert list(w.viewer.layers["detections"].size) == [20]  # not the track point's 35
+    assert (w.viewer.layers["detections"].data < 0).all()  # drawn off-screen
+
+
 def test_save_segment_refreshes_the_counts(tmp_path):
     """W removes links (each detection of the segment keeps only its link
     to the next one), so the plugin refreshes the widget's counts after it,
@@ -1095,6 +1126,16 @@ def test_u_key_is_bound():
     """Setting up the viewer binds U to taking the detection off the track."""
     viewer, w1, w2 = _two_widgets_on_one_viewer()
     assert any(str(k) == "U" for k in viewer.keymap)
+
+
+def test_shift_r_key_resolves():
+    """Setting up the viewer binds Shift+R to the widget's resolve."""
+    viewer, w1, w2 = _two_widgets_on_one_viewer()
+    calls = []
+    w2.resolve = lambda: calls.append(1)
+    shift_r = next(f for k, f in viewer.keymap.items() if str(k) == "Shift+R")
+    shift_r(viewer)
+    assert calls == [1]
 
 
 def test_accept_writes_the_session_and_combined_files(tmp_path):
@@ -1171,7 +1212,7 @@ def test_open_detections_names_the_output_files_after_the_whole_file_name(tmp_pa
 def test_open_track_file_writes_the_combined_file(tmp_path):
     """open_track_file adds a track file without a dialog: it writes the
     combined file next to the detections file, numbers new tracks after
-    the file's highest track number and shows the file's name."""
+    the file's highest track number and shows the file's path."""
     images_folder, detections_file = write_dataset(tmp_path, "tframe,y,x\n0,10,10\n1,10,11\n", n_frames=2)
     w = stand_in_widget(ViewerModel())
     _loading.open_images_folder(w, str(images_folder))
@@ -1183,7 +1224,10 @@ def test_open_track_file_writes_the_combined_file(tmp_path):
 
     assert w.state.max_prior_track_id == 4
     assert (tmp_path / w.state.combined_file).exists()
-    assert w.track_file_label.full_path == "Track file loaded: earlier_tracks.csv"
+    assert not w.session_files.track_file_path_field.isHidden()
+    assert w.session_files.images_path_field.full_path == str(images_folder)
+    assert w.session_files.detections_path_field.full_path == str(detections_file)
+    assert w.session_files.track_file_path_field.full_path == str(track_file)
 
 
 def test_cancelled_dialogs_load_nothing(tmp_path, monkeypatch):
@@ -1267,16 +1311,19 @@ def load_gap_cell(w, tmp_path):
 def test_settings_controls_are_built_from_linking_params(qapp):
     """One control per setting, with its label, range and default: a slider
     for the linking distance (1-200 px), a number box for frames skipped
-    (0-10), and a choice of score; they give back the default settings,
-    and Apply starts off."""
-    settings = TrackingSettings(on_change=lambda: None, on_apply=lambda: None)
-    distance, gap, score = settings.controls
-    assert (distance.name, distance.label) == ("max_distance", "max linking distance (px)")
+    (0-10), a choice of score, and a checkbox, ticked, for linking
+    detections added by hand; they give back the default settings, and
+    Apply starts off."""
+    settings = TrackingSettings(on_change=lambda name: None, on_apply=lambda: None,
+                                on_auto_resolve=lambda on: None, on_resolve=lambda: None)
+    distance, gap, score, link_added = settings.controls
+    assert (distance.name, distance.label) == ("max_distance", "Max linking distance (px)")
     assert (distance.min, distance.max, distance.value) == (1, 200, 40)
-    assert (gap.name, gap.label) == ("max_gap", "max frames skipped")
+    assert (gap.name, gap.label) == ("max_gap", "Max frames skipped")
     assert (gap.min, gap.max, gap.value) == (0, 10, 0)
-    assert (score.name, score.label, score.value) == ("score_func", "score", "squared")
-    assert settings.selection() == LinkingParams()
+    assert (score.name, score.label, score.value) == ("score_func", "Score", "squared")
+    assert (link_added.name, link_added.label, link_added.value) == ("link_added_detections", "Link added detections", True)
+    assert settings.selection() == ("viterbi", LinkingParams())
     assert not settings.apply_button.enabled
 
 
@@ -1316,7 +1363,8 @@ def test_connections_show_how_many_jump_across_gaps(qapp):
     """The Connections count says how many of the connections jump over a
     frame without a detection, and says nothing when none do."""
     parent = widget.QWidget()  # never shown, so the labels open no window
-    stand_in = SimpleNamespace(dets_label=widget.QLabel(parent), conns_label=widget.QLabel(parent))
+    stand_in = SimpleNamespace(dets_label=widget.QLabel(parent), conns_label=widget.QLabel(parent),
+                               refresh_solver_controls=lambda: None)
     for max_gap, ending in ((0, ""), (1, " (1 across gaps)")):
         stand_in.state = PluginState()
         stand_in.state.session = Session(TrackingProblem(Detections(gap_frames())), max_gap=max_gap)
@@ -1341,41 +1389,393 @@ def two_cells_widget(tmp_path):
 
 def test_tracker_panel_builds_widgets_from_params(qapp):
     """The controls are built from the settings: a slider for the linking
-    distance with its label and range, whose value the settings follow;
-    nothing to apply to before detections are loaded."""
+    distance, in whole pixels, with its label and range, whose value the settings follow, and
+    which is kept when another algorithm is chosen; nothing to apply to
+    before detections are loaded."""
     w = stand_in_widget(ViewerModel())
     panel = w.tracking_settings
-    assert [x.name for x in panel.controls] == ["max_distance", "max_gap", "score_func"]
+    assert [x.name for x in panel.controls] == ["max_distance", "max_gap", "score_func", "link_added_detections"]
     slider = panel.controls.max_distance
-    assert isinstance(slider, FloatSlider)
-    assert slider.label == "max linking distance (px)"
+    assert isinstance(slider, Slider)  # whole pixels only
+    assert slider.label == "Max linking distance (px)"
     assert (slider.min, slider.max, slider.value) == (1.0, 200.0, 40.0)
     slider.value = 25
-    assert panel.selection().max_distance == 25
+    panel.algorithm.value = "mincost"  # the controls are built again, with the values shown
+    name, params = panel.selection()
+    assert name == "mincost" and params.max_distance == 25
     assert not panel.apply_button.enabled  # nothing to apply to before detections are loaded
 
 
-def test_distance_slider_applies_on_click(two_cells_widget):
-    """A new linking distance is only used once Apply is clicked: at 40 px
-    each detection links to both detections of the next frame (8 links), at
-    15 px only to its own cell's (4 links)."""
+def test_distance_slider_previews_radius_and_applies_on_click(two_cells_widget):
+    """Moving the slider draws a circle of the linking distance around the
+    track's detection, which follows the slider; the distance is only used
+    once Apply is clicked, which clears the circle: at 40 px each detection
+    links to both detections of the next frame (8 links), at 15 px only to
+    its own cell's (4 links)."""
     widget = two_cells_widget
-    state, panel = widget.state, widget.tracking_settings
+    state, panel, layers = widget.state, widget.tracking_settings, widget.viewer.layers
     widget.navigator.next_image()
     widget.navigator.next_image()
     assert state.session.stats()["connections"] == 8  # 2 px along each cell, 20 px across
     assert not panel.apply_button.enabled
+    assert _layers.LINKING_RADIUS not in layers
 
     panel.controls.max_distance.value = 10
     assert state.session.tracker.params.max_distance == 40  # only applied on click
     assert panel.apply_button.enabled
+    d = state.session.detections[(2, state.track[2])]
+    radius = layers[_layers.LINKING_RADIUS]
+    assert radius.data.tolist() == [[d.y, d.x]]
+    assert radius.size.tolist() == [20]
+    assert layers.selection.active.name == "detections"  # clicks still reach the detections
 
-    panel.controls.max_distance.value = 15
+    panel.controls.max_distance.value = 15  # the circle follows the slider
+    assert radius.size.tolist() == [30]
+
     panel.apply_button.native.click()
     assert state.session.tracker.params.max_distance == 15
     assert state.session.stats()["connections"] == 4
     assert state.current_frame == 0
     assert not panel.apply_button.enabled
+    assert len(radius.data) == 0
+
+
+def test_radius_preview_follows_the_track_across_frames(two_cells_widget):
+    """In another frame the circle is drawn around the track's detection
+    there, and not at all in a frame where the track has none."""
+    widget = two_cells_widget
+    state = widget.state
+    widget.tracking_settings.controls.max_distance.value = 10
+    radius = widget.viewer.layers[_layers.LINKING_RADIUS]
+    state.track[1] = -1
+
+    widget.navigator.next_image()  # frame 1: the track has no detection here
+    assert len(radius.data) == 0
+    widget.navigator.next_image()
+    d = state.session.detections[(2, state.track[2])]
+    assert radius.data.tolist() == [[d.y, d.x]]
+
+
+def test_radius_is_centred_on_the_predicted_position(two_cells_widget, tmp_path):
+    """The circle's middle is where the detection is expected next: its
+    position plus its displacement."""
+    widget = two_cells_widget
+    displaced = tmp_path / "displaced.csv"
+    displaced.write_text("tframe,y,x,displ_y,displ_x\n0,10,10,3,4\n1,13,14,0,0\n")
+    _loading.open_detections(widget, str(displaced))
+    widget.tracking_settings.controls.max_distance.value = 10
+    assert widget.viewer.layers[_layers.LINKING_RADIUS].data.tolist() == [[13, 14]]
+
+
+def test_radius_preview_lingers_briefly_at_the_applied_value(two_cells_widget):
+    """Back at the distance in use there is nothing to apply, but the circle
+    stays until the timer is done."""
+    widget = two_cells_widget
+    panel = widget.tracking_settings
+    panel.controls.max_distance.value = 20
+    panel.controls.max_distance.value = 40  # back to the value in use
+    radius = widget.viewer.layers[_layers.LINKING_RADIUS]
+    assert len(radius.data) == 1
+    assert not panel.apply_button.enabled
+    widget.preview_timer.stop()  # as when its time is up
+    widget.preview_timer.timeout.emit()
+    assert len(radius.data) == 0
+    assert len(widget.viewer.layers[_layers.NEXT_FRAME].data) == 0
+
+
+def test_preview_shows_next_frame_detections_by_reachability(two_cells_widget):
+    """The next frame's detections are drawn as dotted circles, in one
+    color if the track's detection can be linked to them at the distance
+    shown, and in another if not; a text on the image explains them until Apply."""
+    widget = two_cells_widget
+    state, panel = widget.state, widget.tracking_settings
+    own = state.track[1]  # the same cell continues 2 px away; the other cell is 20 px away
+    frame = state.session.detections.frame(1)
+
+    def colors(*names):
+        return _layers.transform_color([_layers.REACHABLE_COLOR if name == "reachable" else _layers.UNREACHABLE_COLOR
+                                        for name in names for _ in _layers.RING])  # one for each dot
+
+    panel.controls.max_distance.value = 10
+    markers = widget.viewer.layers[_layers.NEXT_FRAME]
+    circles = markers.data.reshape(len(frame), len(_layers.RING), 2)
+    assert np.allclose(circles.mean(axis=1), [[d.y, d.x] for d in frame])
+    expected = ["reachable" if i == own else "unreachable" for i in (0, 1)]
+    assert np.allclose(markers.border_color, colors(*expected))
+    assert np.allclose(markers.face_color, colors(*expected))
+    assert widget.viewer.text_overlay.visible
+
+    panel.controls.max_distance.value = 30  # now the other cell is within reach too
+    assert np.allclose(markers.border_color, colors("reachable", "reachable"))
+    assert np.allclose(markers.face_color, colors("reachable", "reachable"))
+
+    panel.apply_button.native.click()
+    assert len(markers.data) == 0
+    assert not widget.viewer.text_overlay.visible
+
+
+def test_next_frame_markers_hidden_in_last_frame(two_cells_widget):
+    """In the last frame the circle is drawn, but there are no next
+    detections to show."""
+    widget = two_cells_widget
+    widget.navigator.next_image()
+    widget.navigator.next_image()
+    widget.tracking_settings.controls.max_distance.value = 10
+    layers = widget.viewer.layers
+    assert len(layers[_layers.LINKING_RADIUS].data) == 1
+    assert _layers.NEXT_FRAME not in layers or len(layers[_layers.NEXT_FRAME].data) == 0
+
+
+def test_next_frame_markers_respect_constraints(two_cells_widget):
+    """After X in frame 0 no link may leave the track's detection, so none
+    of the next detections are shown as within reach."""
+    widget = two_cells_widget
+    _interaction.deleteAllConnections(widget)
+    widget.tracking_settings.controls.max_distance.value = 25
+    markers = widget.viewer.layers[_layers.NEXT_FRAME]
+    assert len(markers.data) == 2 * len(_layers.RING)
+    assert np.allclose(markers.border_color, _layers.transform_color([_layers.UNREACHABLE_COLOR] * len(markers.data)))
+
+
+def test_switching_algorithm_keeps_fixed_segment(two_cells_widget):
+    """A link fixed with W, which no tracker would choose, is kept when
+    another algorithm is applied; Apply is then off again."""
+    widget = two_cells_widget
+    state, panel = widget.state, widget.tracking_settings
+    swapped = [state.track[0], 1 - state.track[1], state.track[2]]
+    state.track = list(swapped)
+    state.current_frame = 1
+    _interaction.saveSegment(widget)
+
+    panel.algorithm.value = "mincost"
+    assert state.session.tracker.name == "viterbi"  # only applied on click
+    assert panel.apply_button.enabled
+    panel.apply_button.native.click()
+    assert state.session.tracker.name == "mincost"
+    assert state.track[:2] == swapped[:2]
+    assert not panel.apply_button.enabled
+
+
+def test_failed_switch_shows_the_algorithm_still_in_use(two_cells_widget, monkeypatch):
+    """If the tracker cannot be used, the drop-down and the settings go back
+    to those in use, and the track being edited is kept."""
+    widget = two_cells_widget
+    state, panel = widget.state, widget.tracking_settings
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("solver missing")
+
+    monkeypatch.setattr(state.session, "set_tracker", fail)
+    errors = []
+    monkeypatch.setattr("trackin._widget.show_error", errors.append)
+    track = list(state.track)
+    panel.algorithm.value = "mincost"
+    panel.controls.max_distance.value = 25
+    panel.apply_button.native.click()
+    assert errors == ["solver missing"]
+    assert panel.selection() == ("viterbi", LinkingParams())
+    assert state.session.tracker.name == "viterbi"
+    assert state.track == track
+    assert not panel.apply_button.enabled
+
+
+@dataclass
+class ExtraParams(LinkingParams):
+    """The usual settings and one more."""
+    penalty: int = field(default=3, metadata={"label": "penalty", "min": 0, "max": 9})
+
+
+class ExtraTracker(ViterbiTracker):
+    """Viterbi with a setting of its own."""
+    name = "extra"
+    label = "Extra"
+    Params = ExtraParams
+
+
+class MissingPackageTracker(ViterbiTracker):
+    """A tracker that needs a package that is not installed."""
+    name = "missing"
+    label = "Missing"
+
+    @classmethod
+    def availability(cls):
+        return "requires their_package"
+
+
+@pytest.fixture
+def more_trackers(monkeypatch):
+    """Adds ExtraTracker and MissingPackageTracker to trackin's trackers."""
+    trackers = {**available_trackers(), "extra": ExtraTracker, "missing": MissingPackageTracker}
+    monkeypatch.setattr("trackin._settings.available_trackers", lambda: trackers)
+    monkeypatch.setattr("trackin.core.trackers.registry.available_trackers", lambda: trackers)
+
+
+def test_a_trackers_own_setting_is_shown_only_for_that_tracker(more_trackers, two_cells_widget):
+    """Choosing a tracker with a setting of its own shows a control for it,
+    at its default, and Apply uses its value; choosing another tracker
+    takes the control away. The other settings keep their values."""
+    state, panel = two_cells_widget.state, two_cells_widget.tracking_settings
+    usual = [control.name for control in panel.controls]
+    panel.controls.max_distance.value = 25
+    panel.algorithm.value = "extra"
+    assert [control.name for control in panel.controls] == [*usual, "penalty"]
+    assert panel.controls.penalty.value == 3
+    panel.controls.penalty.value = 5
+    panel.apply_button.native.click()
+    assert state.session.tracker.params == ExtraParams(max_distance=25, penalty=5)
+    panel.algorithm.value = "viterbi"
+    assert [control.name for control in panel.controls] == usual
+    assert panel.selection() == ("viterbi", LinkingParams(max_distance=25))
+
+
+def test_a_tracker_that_cannot_run_here_is_marked_and_refused(more_trackers, two_cells_widget, tmp_path, monkeypatch):
+    """A tracker that misses a package is marked in the drop-down, with the
+    reason as its tooltip. Loading detections with it shows the reason and
+    keeps the dataset that is open."""
+    state, panel = two_cells_widget.state, two_cells_widget.tracking_settings
+    labels = [panel.algorithm.native.itemText(i) for i in range(panel.algorithm.native.count())]
+    assert "Missing (unavailable)" in labels and "Extra" in labels
+    panel.algorithm.value = "missing"
+    assert panel.algorithm.tooltip == "requires their_package"
+
+    shown = []
+    monkeypatch.setattr(_loading.QMessageBox, "critical", lambda parent, title, text: shown.append(text))
+    session = state.session
+    _loading.open_detections(two_cells_widget, str(tmp_path / "detections.csv"))
+    assert len(shown) == 1 and "requires their_package" in shown[0]
+    assert state.session is session
+
+
+def use_mincost(w):
+    """Choose min-cost in the drop-down and click Apply."""
+    w.tracking_settings.algorithm.value = "mincost"
+    w.tracking_settings.apply_button.native.click()
+
+
+def test_resolve_controls_are_shown_for_global_solvers_only(two_cells_widget):
+    """The re-solve controls are hidden for Viterbi and without detections,
+    and shown for min-cost, with the checkbox on and Re-solve off."""
+    panel = two_cells_widget.tracking_settings
+    assert panel.solver_controls.native.isHidden()  # viterbi re-proposes by itself
+    use_mincost(two_cells_widget)
+    assert not panel.solver_controls.native.isHidden()
+    assert panel.auto_resolve.value
+    assert not panel.resolve_button.enabled
+    two_cells_widget.clear_detections_and_tracks()
+    assert panel.solver_controls.native.isHidden()
+
+
+def test_with_auto_resolve_off_edits_wait_for_resolve(two_cells_widget):
+    """With the checkbox off, deleting a detection leaves the tracks
+    outdated, and the widget says so; Re-solve solves again, and shows the
+    new proposed track from frame 0."""
+    w = two_cells_widget
+    state, panel = w.state, w.tracking_settings
+    use_mincost(w)
+    panel.auto_resolve.value = False
+    assert state.session.auto_resolve is False
+
+    # the deleted detection's successor loses its link: that needs a re-solve
+    _interaction.delete_detection(w, w.viewer.layers["detections"], use_key=True)
+    assert state.session.solution_outdated
+    assert panel.resolve_button.enabled
+    assert panel.resolve_status.value
+
+    state.current_frame = 1
+    panel.resolve_button.native.click()
+    assert not state.session.solution_outdated
+    assert not panel.resolve_button.enabled
+    assert not panel.resolve_status.value
+    assert state.track == state.session.proposal
+    assert state.current_frame == 0
+
+
+def test_turning_auto_resolve_on_resolves(two_cells_widget):
+    """Turning the checkbox on solves outdated tracks again; with nothing
+    outdated, it keeps the track being edited."""
+    w = two_cells_widget
+    state, panel = w.state, w.tracking_settings
+    use_mincost(w)
+    panel.auto_resolve.value = False
+    _interaction.delete_detection(w, w.viewer.layers["detections"], use_key=True)
+    assert state.session.solution_outdated
+    panel.auto_resolve.value = True
+    assert not state.session.solution_outdated
+    assert not panel.resolve_button.enabled
+
+    state.track[1] = -1
+    edited = list(state.track)
+    panel.auto_resolve.value = False
+    panel.auto_resolve.value = True
+    assert state.track == edited
+
+
+def test_auto_resolve_setting_is_used_when_detections_are_loaded(tmp_path):
+    """The checkbox set before any detections are loaded is used when they
+    are; resolve with nothing outdated does nothing."""
+    w = stand_in_widget(ViewerModel())
+    w.tracking_settings.auto_resolve.value = False
+    w.resolve()
+    load_gap_cell(w, tmp_path)
+    assert w.state.session.auto_resolve is False
+    track = w.state.track
+    w.resolve()
+    assert w.state.track is track
+
+
+@pytest.fixture
+def slow_warnings(monkeypatch):
+    """Answers the warning before a slow MaxSAT solve with No, or with
+    answers["answer"]; answers["shown"] counts how often it was shown."""
+    answers = {"answer": QMessageBox.No, "shown": 0}
+
+    def question(*args):
+        answers["shown"] += 1
+        return answers["answer"]
+
+    monkeypatch.setattr("trackin._settings.QMessageBox.question", question)
+    return answers
+
+
+def test_only_maxsat_with_frames_skipped_warns(slow_warnings):
+    """Only MaxSAT with frames skipped asks before it solves, and goes on
+    only after Yes."""
+    assert confirm_slow_tracker("sat", LinkingParams())
+    assert confirm_slow_tracker("mincost", LinkingParams(max_gap=1))
+    assert slow_warnings["shown"] == 0
+    assert not confirm_slow_tracker("sat", LinkingParams(max_gap=1))
+    slow_warnings["answer"] = QMessageBox.Yes
+    assert confirm_slow_tracker("sat", LinkingParams(max_gap=1))
+    assert slow_warnings["shown"] == 2
+
+
+@pytest.mark.skipif(available_trackers()["sat"].availability() is not None, reason="needs python-sat")
+def test_answering_no_to_the_maxsat_warning_changes_nothing(slow_warnings, two_cells_widget, tmp_path):
+    """After No, Apply keeps the tracker in use and stays on, and loading
+    keeps the dataset that is open; after Yes, MaxSAT is used."""
+    w = two_cells_widget
+    state, panel = w.state, w.tracking_settings
+    session = state.session
+    panel.algorithm.value = "sat"
+    panel.controls.max_gap.value = 1
+    panel.apply_button.native.click()
+    assert session.tracker.name == "viterbi"
+    assert panel.apply_button.enabled
+    _loading.open_detections(w, str(tmp_path / "detections.csv"))
+    assert state.session is session
+    slow_warnings["answer"] = QMessageBox.Yes
+    panel.apply_button.native.click()
+    assert session.tracker.name == "sat"
+
+
+def test_detections_are_loaded_with_the_chosen_algorithm(tmp_path):
+    """The algorithm chosen before any detections are loaded is used when
+    they are."""
+    w = stand_in_widget(ViewerModel())
+    w.tracking_settings.algorithm.value = "mincost"
+    load_gap_cell(w, tmp_path)
+    assert w.state.session.tracker.name == "mincost"
+    assert not w.tracking_settings.apply_button.enabled
 
 
 def test_unchanged_parameters_keep_the_edited_track(two_cells_widget):

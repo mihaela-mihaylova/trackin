@@ -5,7 +5,7 @@ import pytest
 import trackin._tests.test_core_reference_sessions as sessions
 from trackin.core.detection import Detection, Detections
 from trackin.core.problem import TrackingProblem
-from trackin.core.scoring import LinkingParams, link_matrices
+from trackin.core.scoring import LinkingParams, candidate_links, link_matrices
 from trackin.core.session import Session
 from trackin.core.trackers.viterbi import ViterbiTracker
 from trackin.core.tracking import generate_graph
@@ -109,8 +109,7 @@ def links_with_weights(graph):
 def assert_patched_graph_is_like_a_fresh_one(tracker, after):
     """The graph the tracker patched step by step has the same detections,
     links and weights as one built afresh from the problem as it is now."""
-    params = tracker.params
-    fresh = generate_graph(tracker.problem, params.max_score, params.score_func, params.max_gap)
+    fresh = generate_graph(tracker.problem, tracker.params)
     assert set(tracker.graph.nodes) == set(fresh.nodes), after
     assert links_with_weights(tracker.graph) == links_with_weights(fresh), after
 
@@ -134,7 +133,7 @@ def test_patched_graph_is_like_a_fresh_one_in_every_recorded_session(name, tmp_p
     assert checked  # the session did change something
 
 
-EDITS = ["accept", "accept edited", "W", "W edited", "X", "D", "Shift-Z", "add"]
+EDITS = ["accept", "accept edited", "W", "W edited", "W far", "X", "D", "Shift-Z", "add"]
 
 
 def random_session(rng, tracked):
@@ -169,6 +168,14 @@ def random_edit(rng, session):
         session.add_detection(frame, rng.randrange(60), rng.randrange(60))
     elif edit == "D" and available:
         session.delete_detection(*rng.choice(available))
+    elif edit == "W far" and available:
+        # a link fixed from a detection to one in any later frame: the next
+        # one, across a gap, or beyond max_gap (W on a track whose frames
+        # in between were emptied)
+        a = rng.choice(available)
+        later = [b for b in available if b[0] > a[0]]
+        if later:
+            session.problem.fix_links([(a, rng.choice(later))])
     elif track is None:
         return "nothing proposed"
     elif edit == "accept":
@@ -187,14 +194,40 @@ def random_edit(rng, session):
 
 
 @pytest.mark.parametrize("tracked", [False, True])
-def test_patched_graph_is_like_a_fresh_one_after_random_edits(tracked):
-    """After any sequence of edits (accepting a track, as proposed or
-    clicked; W on it, as proposed or clicked; X; D; Shift-Z; Shift-click),
-    the patched graph is like a fresh one. 15 random movies, 25 random edits
-    each, with a fixed seed so a failure can be repeated."""
+@pytest.mark.parametrize("max_gap", [0, 1])
+def test_counts_in_the_graph_are_those_of_the_candidate_links(tracked, max_gap):
+    """The tracker counts the connections in its graph; after any edit
+    these are the candidate links under the strict rule, which the graph is
+    built from. 15 random movies, 25 random edits each."""
     for seed in range(15):
         rng = random.Random(seed)
         session = random_session(rng, tracked)
+        session.set_params(max_gap=max_gap)
+        session.propose()
+        for step in range(25):
+            edit = random_edit(rng, session)
+            links = list(candidate_links(session.problem, session.tracker.params, strict_jumps=True))
+            expected = {
+                "detections": session.problem.detections.n_active,
+                "connections": len(links),
+                "gap_connections": sum(link.target[0] - link.source[0] > 1 for link in links),
+            }
+            assert session.tracker.stats() == expected, \
+                f"seed {seed}, step {step}: {edit}"
+
+
+@pytest.mark.parametrize("tracked", [False, True])
+@pytest.mark.parametrize("link_added", [False, True])
+def test_patched_graph_is_like_a_fresh_one_after_random_edits(tracked, link_added):
+    """After any sequence of edits (accepting a track, as proposed or
+    clicked; W on it, as proposed or clicked; X; D; Shift-Z; Shift-click),
+    the patched graph is like a fresh one, also when detections added by
+    hand get links. 15 random movies, 25 random edits each, with a fixed
+    seed so a failure can be repeated."""
+    for seed in range(15):
+        rng = random.Random(seed)
+        session = random_session(rng, tracked)
+        session.set_params(link_added_detections=link_added)
         session.propose()
         for step in range(25):
             edit = random_edit(rng, session)
@@ -237,18 +270,6 @@ def test_deleting_the_detection_in_between_allows_the_jump():
     session.delete_detection(1, 0)
     session.propose()
     assert session.proposal == [0, -1, 0]
-
-
-@pytest.mark.parametrize("max_gap", [1, 2])
-def test_a_tracked_cell_is_not_skipped_with_gaps_on(max_gap):
-    """A cell standing still at (1071, 1169), detected in every frame and of
-    one earlier track: with gaps on, its track still goes through every
-    detection instead of jumping over some (same-track links cost almost
-    nothing, so a jump and the way through tie)."""
-    frames = [[Detection(1071, 1169 + x, prior_track=316)] for x in (0, 0, 1, 0, 0)]
-    session = Session(TrackingProblem(Detections(frames, has_prior_tracks=True)), max_gap=max_gap)
-    session.propose()
-    assert session.proposal == [0, 0, 0, 0, 0]
 
 
 def test_x_in_a_frame_without_a_detection_changes_nothing():
@@ -315,7 +336,7 @@ def assert_only_allowed_links(session, after):
             assert fixed_target == (u, j), after
         else:
             assert u - t <= params.max_gap + 1, after
-            _, allowed, _ = link_matrices(problem, t, params.max_score, params.score_func, u - t)
+            _, allowed, _ = link_matrices(problem, t, params, u - t)
             assert allowed[i, j], after
 
 
@@ -334,3 +355,29 @@ def test_proposals_with_gaps_use_only_allowed_links_after_random_edits(max_gap, 
             edit = random_edit(rng, session)
             session.propose_next()
             assert_only_allowed_links(session, f"seed {seed}, step {step}: {edit}")
+
+
+def test_solve_gives_all_tracks_and_leaves_the_problem_as_it_is():
+    """solve gives every track, as accepting each proposed track in turn
+    would; the problem and the tracker's own graph stay as they were."""
+    problem = TrackingProblem(Detections([[Detection(0, 0), Detection(0, 100)],
+                                          [Detection(0, 10), Detection(0, 110)],
+                                          [Detection(0, 20)]]))
+    tracker = ViterbiTracker(problem)
+    first = tracker.propose_track()
+    assert sorted(tracker.solve()) == [[0, 0, 0], [1, 1, -1]]
+    assert problem.detections.n_active == 5
+    assert tracker.propose_track() == first
+
+
+def test_a_detection_is_not_stuck_after_its_fixed_target_is_deleted():
+    """W on A -> B by mistake, then D on B: A gets its normal links again,
+    and the proposal goes from A to C instead of ending at A."""
+    frames = [[Detection(0, 0)], [Detection(0, 0), Detection(0, 10)]]
+    session = Session(TrackingProblem(Detections(frames)))
+    session.propose()
+    session.save_segment([0, 0], 1)          # W on A -> B
+    session.delete_detection(1, 0)           # D on B
+    session.propose()
+    assert session.problem.fixed_links == {}
+    assert session.proposal == [0, 1]

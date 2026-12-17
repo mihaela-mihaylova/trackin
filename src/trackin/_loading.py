@@ -18,6 +18,7 @@ from .core.io import (
 )
 from ._interaction import show_messages, use_proposed_track
 from ._layers import update_image
+from ._settings import confirm_slow_tracker
 from .core.session import Session
 
 
@@ -97,6 +98,7 @@ def open_images_folder(w, folder_path):
     w.state.images, w.state.image_files = new_images, new_image_files
     w.state.current_frame = 0
     w.state.images_loaded = True
+    w.state.images_folder = folder_path
     if w.state.images:
         w.viewer.layers.clear()
         w.viewer.add_image(w.state.images[w.state.current_frame], name=os.path.basename(w.state.image_files[w.state.current_frame]))
@@ -136,13 +138,21 @@ def open_detections(w, csv_path):
     if frames_error:
         QMessageBox.critical(None, "Detections Not Loaded", frames_error)
         return
+    csv_data = check_and_add_displ_cols(new_csv_data)
+    # tracked with the tracker and settings shown in the widget
+    tracker, params = w.tracking_settings.selection()
+    if not confirm_slow_tracker(tracker, params):
+        return
+    try:
+        session = Session.from_dataframe(csv_data, n_frames=len(w.state.images), params=params, tracker=tracker,
+                                         auto_resolve=w.tracking_settings.auto_resolve.value)
+    except RuntimeError as e:
+        # the tracker cannot run here, e.g. a package it needs is missing
+        QMessageBox.critical(None, "Detections Not Loaded", str(e))
+        return
     if w.state.csv_loaded:
         w.clear_detections_and_tracks()
-
-    csv_data = check_and_add_displ_cols(new_csv_data)
-    # tracked with the settings shown in the widget
-    w.state.session = Session.from_dataframe(csv_data, n_frames=len(w.state.images),
-                                             params=w.tracking_settings.selection())
+    w.state.session = session
     w.settings_changed()
 
     csv_filename = file_stem(csv_path)
@@ -152,6 +162,7 @@ def open_detections(w, csv_path):
     w.state.session_file = f'track_session_{csv_filename}_{timestamp}.csv'
     # name for file where leftover positions are preserved
     w.state.leftover_file = f'upd_{csv_filename}_{timestamp}.csv'
+    w.state.detections_file = csv_path
     w.state.output_folder = os.path.dirname(csv_path)
     # create the empty session file, where accepted tracks are saved
     with open(os.path.join(w.state.output_folder, w.state.session_file), "w") as f:
@@ -214,14 +225,10 @@ def open_track_file(w, csv_path):
         else:
             show_info("Track File Added. \n The track file has been successfully added. New tracks will be added to the existing tracks.")
 
+        w.state.track_file = csv_path
         w.state.combined_file = upd_track_file
         w.state.combined_extra_columns = combined_extra_columns
         w.state.max_prior_track_id = max_track_no
-
-        w.track_file_label.set_path(f"Track file loaded: {os.path.basename(csv_path)}")
-        # set_path() defaults the tooltip to the same string as the
-        # display text; override it with the actual full path instead
-        w.track_file_label.setToolTip(csv_path)
 
         w.update_file_paths_display()
 

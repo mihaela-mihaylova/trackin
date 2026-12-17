@@ -34,15 +34,25 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# the MaxSAT tracker
+sat = ["python-sat"]
 testing = [
     "tox",
     "pytest",  # https://docs.pytest.org/en/latest/contents.html
     "pytest-cov",  # https://pytest-cov.readthedocs.io/en/latest/
     "pytest-qt",  # https://pytest-qt.readthedocs.io/en/latest/
+    "python-sat",  # to test the MaxSAT tracker
 ]
 
 [project.entry-points."napari.manifest"]
 trackin = "trackin:napari.yaml"
+
+# Trackers are found under this group (see src/trackin/core/trackers/registry.py),
+# so another package can add one by declaring its own entry point here.
+[project.entry-points."trackin.trackers"]
+viterbi = "trackin.core.trackers.viterbi:ViterbiTracker"
+mincost = "trackin.core.trackers.mincost:MinCostFlowTracker"
+sat = "trackin.core.trackers.sat:SatTracker"
 
 [project.urls]
 "Bug Tracker" = "https://github.com/mihaela-mihaylova/trackin/issues"

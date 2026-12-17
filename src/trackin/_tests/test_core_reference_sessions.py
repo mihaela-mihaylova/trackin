@@ -18,12 +18,14 @@ from trackin._tests.reference_data import DETECTIONS, N_FRAMES, REFERENCE_DIR, T
 
 
 def load(detections, folder, max_score=1600, score_func="squared"):
-    """A session for the detections file, with its first proposal."""
+    """A session for the detections file, with its first proposal. The
+    sessions were recorded when detections added by hand were never linked,
+    hence link_added_detections=False."""
     csv_path = folder / "detections.csv"
     detections.to_csv(csv_path, index=False)
     session = Session.from_dataframe(
         check_and_add_displ_cols(read_detections_csv(csv_path)), n_frames=N_FRAMES,
-        params=LinkingParams.from_max_score(max_score, score_func))
+        params=LinkingParams.from_max_score(max_score, score_func, link_added_detections=False))
     session.propose()
     return session
 

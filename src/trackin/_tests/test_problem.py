@@ -1,3 +1,5 @@
+import copy
+
 import pytest
 
 from trackin.core.detection import Detection, Detections
@@ -62,14 +64,18 @@ def test_forbid_outgoing_ends_the_track_and_drops_its_fixed_link():
 
 def test_remove_detections_drops_their_own_edits():
     """A removed detection is no longer available, and its own fixed link
-    and X mark are dropped; a fixed link pointing to it stays recorded."""
+    and X mark are dropped; so is a fixed link into it, whose source is
+    then freed (it gets its normal links again)."""
     problem = three_frames()
+    messages = []
+    problem.subscribe(messages.append)
     problem.fix_links([((0, 0), (1, 0)), ((1, 0), (2, 0))])
     problem.forbid_outgoing((2, 1))
     problem.remove_detections([(1, 0), (2, 1)])
     assert problem.detections.is_active((1, 0)) is False
-    assert problem.fixed_links == {(0, 0): (1, 0)}
+    assert problem.fixed_links == {}
     assert problem.no_outgoing == set()
+    assert messages[-1].freed == ((0, 0),)
 
 
 def test_add_detection_is_added_by_hand_with_no_value_in_extra_columns():
@@ -95,3 +101,34 @@ def test_session_records_w_x_and_d_in_its_problem():
 
     session.delete_detection(1, 1)                        # D
     assert (1, 1) not in session.problem.no_outgoing
+
+
+def test_a_copy_of_the_problem_changes_on_its_own():
+    """Edits to a copy (W, X, D) leave the problem as it was, and the
+    copy's listeners are its own."""
+    problem = TrackingProblem(Detections([[Detection(0, 0), Detection(0, 50)],
+                                          [Detection(0, 10)]]))
+    problem.fix_links([((0, 0), (1, 0))])
+    heard = []
+    problem.subscribe(heard.append)
+    copied = problem.copy()
+    assert copied.fixed_links == problem.fixed_links
+    copied.fix_links([((0, 1), (1, 0))])
+    copied.forbid_outgoing((0, 0))
+    copied.remove_detections([(1, 0)])
+    assert problem.fixed_links == {(0, 0): (1, 0)}
+    assert problem.no_outgoing == set()
+    assert problem.detections.is_active((1, 0))
+    assert heard == []
+
+
+def test_deepcopy_of_the_problem_is_a_copy_without_listeners():
+    """copy.deepcopy(problem) works like problem.copy(): an edit to the copy
+    is not heard by the original's listeners, and the original is unchanged."""
+    problem = TrackingProblem(Detections([[Detection(0, 0)], [Detection(0, 10)]]))
+    heard = []
+    problem.subscribe(heard.append)
+    copied = copy.deepcopy(problem)
+    copied.fix_links([((0, 0), (1, 0))])
+    assert heard == []
+    assert problem.fixed_links == {}

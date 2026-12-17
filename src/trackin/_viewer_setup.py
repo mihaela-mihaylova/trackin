@@ -70,4 +70,5 @@ def setup_keybindings(w):
     w.viewer.bind_key('W', lambda viewer: saveSegment(w), overwrite=True) # save correct segment
     w.viewer.bind_key('Shift-Z', lambda viewer: deleteSegment(w), overwrite=True) # delete a whole segment
     w.viewer.bind_key('X', lambda viewer: deleteAllConnections(w), overwrite=True) # delete all connections from a node, apart from the D-X edge
+    w.viewer.bind_key('Shift-R', lambda viewer: w.resolve(), overwrite=True) # solve again if the tracks are outdated
     w.viewer.bind_key('U', lambda viewer: unassign_detection(w), overwrite=True) # take the detection off the track, leaving a gap

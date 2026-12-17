@@ -1,10 +1,9 @@
 import networkx as nx
 import math
-import numpy as np
 import pandas as pd
 from datetime import datetime
 
-from .scoring import fixed_link_beyond, link_matrices
+from .scoring import candidate_links
 
 # a basic score function to be used when generating edges
 def calculate_score(x1,y1,x2,y2,score):
@@ -19,8 +18,8 @@ def calculate_score(x1,y1,x2,y2,score):
     
 # this function generates a graph of a tracking problem, where nodes correspond to the
 # available detections in frames (time points) and links follow the user's edits; with
-# max_gap above 0, links may also jump over up to max_gap frames without a detection
-def generate_graph(problem, max_score, score_func, max_gap=0):
+# params.max_gap above 0, links may also jump over up to max_gap frames without a detection
+def generate_graph(problem, params):
     points = problem.detections
     # this is the number of frames (time points)
     t_max = points.n_frames
@@ -28,15 +27,9 @@ def generate_graph(problem, max_score, score_func, max_gap=0):
     # to save list of nodes per frame, used for adding STXY-edges
     nodes_per_frame = [[] for _ in range(t_max)]
 
-    # if the points list is empty, return an empty list
+    # without frames, the graph is empty: there is no track
     if t_max == 0:
-        return []
-    # if max_score is 0, then an empty list is returned
-    if max_score == 0:
-        return []
-    # if an invalid value is assigned to score_func, then an empty list is returned
-    if score_func not in ['linear', 'squared']:
-        return []
+        return nx.DiGraph()
     # declare a directed graph
     G = nx.DiGraph()  
    
@@ -52,24 +45,12 @@ def generate_graph(problem, max_score, score_func, max_gap=0):
             # add nodes to list of nodes per frame, used for adding STXY-edges later
             nodes_per_frame[t].append(f"D_{t}_{i}")
 
-    # add D-D edges: the allowed links from frame t to frame t+k (see
-    # scoring.link_matrices): first the normal ones (k = 1), then the jumps
-    # over 1, 2, ... max_gap frames without a detection, as far as the last
-    # frame. Each row by row: detection 0 of frame t to the detections of
-    # frame t+k in order, then detection 1, ... The order matters, as it
-    # decides which of two equally good tracks is proposed.
-    for t in range(t_max-1):
-        for k in range(1, min(max_gap + 1, t_max - 1 - t) + 1):
-            _, allowed, weight = link_matrices(problem, t, max_score, score_func, k)
-            for i, j in zip(*np.nonzero(allowed)):
-                G.add_edge(f"D_{t}_{i}", f"D_{t+k}_{j}", weight=weight[i, j].item())
-        # fixed links (W) spanning more frames than the jumps above, at weight 0
-        for i in range(len(points.frame(t))):
-            target = fixed_link_beyond(problem, (t, i), max_gap + 1)
-            if target is not None:
-                G.add_edge(f"D_{t}_{i}", f"D_{target[0]}_{target[1]}", weight=0)
+    # add D-D edges: the allowed links between detections
+    for link in candidate_links(problem, params, strict_jumps=True):
+        (t, i), (u, j) = link.source, link.target
+        G.add_edge(f"D_{t}_{i}", f"D_{u}_{j}", weight=link.weight)
 
-    G = add_stxy_nodes_and_edges(G, num_frames=t_max, max_score=max_score, nodes_per_frame=nodes_per_frame)
+    G = add_stxy_nodes_and_edges(G, num_frames=t_max, max_score=params.max_score, nodes_per_frame=nodes_per_frame)
  
     return G
 
@@ -81,6 +62,13 @@ def add_stxy_nodes_and_edges(G, num_frames, max_score, nodes_per_frame):
     # these are also required for the tracked_graph, as that would make correction procedure easier to implement
     G.add_node('S', type='S')
     G.add_node('T', type='T')
+
+    # a single frame: each detection is a track of its own, S -> D -> T
+    if num_frames == 1:
+        for node in nodes_per_frame[0]:
+            G.add_edge('S', node, weight=max_score)
+            G.add_edge(node, 'T', weight=max_score)
+        return G
    
     # Y nodes for when a tracks tarts later than 0th frame 
     # X nodes for when a track ends earlier than last frame
@@ -122,6 +110,9 @@ def add_stxy_nodes_and_edges(G, num_frames, max_score, nodes_per_frame):
 
 # takes a networkx graph G as an input and generates a track using Dijkstra's shortest path
 def generate_track(G):
+    # an empty graph (no frames) has no track
+    if 'S' not in G:
+        return None
     graph=G.copy()
     shortest_path = None
     try:
@@ -191,7 +182,11 @@ def find_node_by_attributes(G, **attrs):
 def add_node_with_dummy_edges(node, time_point, idx, y, x, displ_y, displ_x, G, highest_frame_id, max_score):
     G.add_node(node, time_point=time_point, idx=idx, y=y, x=x, displ_y=displ_y, displ_x=displ_x, type = 'D')
     frame_id = int(node.split('_')[1])
-    if frame_id == 0:
+    if highest_frame_id == 0:
+        # a single frame: S -> D -> T
+        G.add_edge('S', node, weight=max_score)
+        G.add_edge(node, 'T', weight=max_score)
+    elif frame_id == 0:
         G.add_edge('S', node, weight=max_score)
         G.add_edge(node, 'X_1', weight=max_score)
     elif frame_id > 0 and frame_id < highest_frame_id:

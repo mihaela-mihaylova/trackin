@@ -1,16 +1,23 @@
-"""The widget's Session Files panel: one row per output file, with its
-path shortened to fit, an "i" button explaining the file, and a Copy
-button."""
+"""The widget's Session Files panel: the names of the loaded files, and one
+row per created file, with its name shortened to fit, an "i" button
+explaining the file, and a button that copies its full path."""
+
+import os
 
 from qtpy.QtCore import Qt
-from qtpy.QtWidgets import (QApplication, QHBoxLayout, QLabel, QPushButton,
+from qtpy.QtWidgets import (QApplication, QGridLayout, QHBoxLayout, QLabel, QPushButton,
                             QSizePolicy, QToolTip, QVBoxLayout, QWidget)
 
 
+# pixels kept free on each side of a name, as a label's text does not start
+# at its very edge
+PADDING = 4
+
+
 class ElidedPathLabel(QLabel):
-    """A QLabel that displays a long path with an ellipsis instead of
-    forcing its row (and so the widget) wider than the space
-    actually available, while keeping the untruncated path (in
+    """A QLabel that displays a path's file name, a long one with an
+    ellipsis instead of forcing its row (and so the widget) wider than the
+    space actually available, while keeping the full path (in
     .full_path, and as this label's tooltip) available for copying.
     Re-elides on resize so it stays correct if the widget is resized."""
 
@@ -29,7 +36,7 @@ class ElidedPathLabel(QLabel):
         self._update_elided_text()
 
     def _update_elided_text(self):
-        elided = self.fontMetrics().elidedText(self.full_path, Qt.ElideMiddle, self.width())
+        elided = self.fontMetrics().elidedText(os.path.basename(self.full_path), Qt.ElideMiddle, self.contentsRect().width() - 2 * PADDING)
         super().setText(elided)
 
     def resizeEvent(self, event):
@@ -71,10 +78,17 @@ def create_info_button(explanation):
     return info_button
 
 
+def create_description(text):
+    """The label that says which file a name belongs to."""
+    label = QLabel(text)
+    label.setStyleSheet("font-weight: 600; font-size: 10pt;")
+    return label
+
+
 def create_path_row(description, explanation):
     """Build a labeled, copyable file-path row: a description label (with a
     small info button explaining what the file contains) above an
-    ellipsis-truncated path (full path on hover) with a Copy button. Returns
+    ellipsis-truncated file name (full path on hover) with a Copy button. Returns
     (row_widget, path_label) so callers can toggle the row's visibility and
     update its path later."""
     row_widget = QWidget()
@@ -83,9 +97,7 @@ def create_path_row(description, explanation):
     row_layout.setSpacing(2)
 
     label_row_layout = QHBoxLayout()
-    description_label = QLabel(description)
-    description_label.setStyleSheet("font-weight: 600; font-size: 10pt;")
-    label_row_layout.addWidget(description_label)
+    label_row_layout.addWidget(create_description(description))
     label_row_layout.addWidget(create_info_button(explanation))
     label_row_layout.addStretch()
     row_layout.addLayout(label_row_layout)
@@ -105,9 +117,17 @@ def create_path_row(description, explanation):
     return row_widget, path_label
 
 
+def create_heading(text):
+    """The heading of a group of files."""
+    heading = QLabel(text)
+    heading.setStyleSheet("color: gray; font-weight: 600; margin-top: 6px;")
+    return heading
+
+
 class SessionFilesPanel(QWidget):
     """The widget's Session Files panel: a header that opens and closes it,
-    and one row per output file. Hidden until a detections file is loaded."""
+    the loaded files on one line each, and one row per created file. Hidden
+    until a detections file is loaded."""
 
     def __init__(self):
         super().__init__()
@@ -117,7 +137,8 @@ class SessionFilesPanel(QWidget):
         self.header = QPushButton("▸ Session Files")
         self.header.setFlat(True)
         self.header.setStyleSheet(
-            "QPushButton { text-align: left; font-weight: 600; border: none; padding: 2px 0; }"
+            "QPushButton { text-align: left; font-weight: 600; border: none; padding: 2px 0;"
+            " background-color: transparent; }"
         )
         self.header.setCursor(Qt.PointingHandCursor)
         self.header.clicked.connect(self.toggle)
@@ -125,7 +146,7 @@ class SessionFilesPanel(QWidget):
 
         self.content = QWidget()
         file_paths_layout = QVBoxLayout(self.content)
-        file_paths_layout.setContentsMargins(0, 4, 0, 14)
+        file_paths_layout.setContentsMargins(0, 4, 0, 0)
         file_paths_layout.setSpacing(8)
 
         self.leftover_row, self.leftover_path_field = create_path_row(
@@ -142,6 +163,22 @@ class SessionFilesPanel(QWidget):
             "Combined tracks",
             "Contains the tracks from the added track file, together with the accepted tracks in this session.",
         )
+        self.images_path_field = ElidedPathLabel()
+        self.detections_path_field = ElidedPathLabel()
+        self.track_file_path_field = ElidedPathLabel()
+        self.track_file_description = create_description("Track file")
+        loaded_layout = QGridLayout()
+        loaded_layout.setColumnStretch(1, 1)
+        for i, (description, field) in enumerate((
+                (create_description("Images"), self.images_path_field),
+                (create_description("Detections"), self.detections_path_field),
+                (self.track_file_description, self.track_file_path_field))):
+            loaded_layout.addWidget(description, i, 0)
+            loaded_layout.addWidget(field, i, 1)
+
+        file_paths_layout.addWidget(create_heading("Loaded"))
+        file_paths_layout.addLayout(loaded_layout)
+        file_paths_layout.addWidget(create_heading("Created"))
         for row in (self.leftover_row, self.session_row, self.combined_row):
             file_paths_layout.addWidget(row)
         layout.addWidget(self.content)
@@ -157,23 +194,23 @@ class SessionFilesPanel(QWidget):
     def toggle(self):
         self.set_expanded(not self.content.isVisible())
 
-    def show_paths(self, leftover, session, combined=None):
-        """Show the output files' paths (the combined file only if there is
-        one) and open the panel, so a newly added file is visible straight
-        away rather than hidden behind a closed header."""
+    def show_paths(self, images, detections, leftover, session, track_file=None, combined=None):
+        """Show the files' paths (the track file and the combined file only
+        if there is a track file) and open the panel, so a newly added file
+        is visible straight away rather than hidden behind a closed header."""
+        self.images_path_field.set_path(images)
+        self.detections_path_field.set_path(detections)
         self.leftover_path_field.set_path(leftover)
         self.session_path_field.set_path(session)
-        self.leftover_row.setVisible(True)
-        self.session_row.setVisible(True)
-        if combined is not None:
+        if track_file is not None:
+            self.track_file_path_field.set_path(track_file)
             self.combined_path_field.set_path(combined)
-        self.combined_row.setVisible(combined is not None)
+        for part in (self.track_file_description, self.track_file_path_field, self.combined_row):
+            part.setVisible(track_file is not None)
         self.setVisible(True)
         self.set_expanded(True)
 
     def hide_all(self):
-        """Hide the rows and the whole panel: there are no output files to show."""
-        for row in (self.leftover_row, self.session_row, self.combined_row):
-            row.setVisible(False)
+        """Close and hide the whole panel: there are no files to show."""
         self.set_expanded(False)
         self.setVisible(False)

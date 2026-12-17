@@ -1,9 +1,13 @@
 """One detection, and all detections of a movie: the points that tracks are
 built from."""
 
+import copy
 from dataclasses import dataclass
 
 from .io import TRACKING_COLUMNS
+
+DetId = tuple[int, int]
+"""(frame, idx) of a detection."""
 
 
 @dataclass
@@ -80,15 +84,24 @@ class Detections:
         t, i = det
         return self._frames[t][i]
 
+    def exists(self, det):
+        """Whether there is a detection (t, i), deleted or not."""
+        t, i = det
+        return 0 <= t < len(self._frames) and 0 <= i < len(self._frames[t])
+
     def is_active(self, det):
         """Whether the detection (t, i) exists and is still available."""
-        t, i = det
-        return 0 <= t < len(self._frames) and 0 <= i < len(self._frames[t]) and self[det].active
+        return self.exists(det) and self[det].active
 
     @property
     def n_active(self):
         """The number of detections still available."""
         return sum(d.active for frame in self._frames for d in frame)
+
+    @property
+    def n_total(self):
+        """The number of detections, deleted and accepted ones included."""
+        return sum(len(frame) for frame in self._frames)
 
     def active_ids(self, t=None):
         """The available detections as (t, i): those of frame t, or of all
@@ -96,6 +109,10 @@ class Detections:
         frames = range(self.n_frames) if t is None else [t]
         return [(f, i) for f in frames
                 for i, d in enumerate(self._frames[f]) if d.active]
+
+    def copy(self):
+        """A copy of all detections, to be changed without changing these."""
+        return copy.deepcopy(self)
 
     # Changing the detections: only through TrackingProblem (core/problem.py),
     # which also keeps the user's edits up to date with them.

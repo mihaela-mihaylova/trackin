@@ -9,6 +9,7 @@ class PluginState:
         self.images = []            # the loaded images (with a white border), in frame order
         self.image_files = []       # their file names, in the same order
         self.images_loaded = False  # a folder of images has been loaded
+        self.images_folder = ''     # its path
         # napari's camera has no zoom limits, so scrolling could zoom out until
         # the view is a blank speck. These are set from each image folder's
         # fit-to-view zoom when it is loaded.
@@ -38,6 +39,8 @@ class PluginState:
         self.output_folder = ''     # the detections file's folder, where all output files go
         self.session_file = ''      # the tracks accepted in this session
         self.leftover_file = ''     # the detections not yet used
+        self.detections_file = ''   # the path of the loaded detections file
+        self.track_file = ''        # the path of the loaded track file ('' until one is added)
         self.combined_file = ''     # a loaded track file's tracks plus this session's ('' until one is added)
         # the combined file's extra columns: the track file's, then the detections file's
         self.combined_extra_columns = []
