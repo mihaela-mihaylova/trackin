@@ -7,7 +7,9 @@ import numpy as np
 import pandas as pd
 from napari._vispy.camera import VispyCamera
 from napari.components import ViewerModel
-from qtpy.QtWidgets import QMessageBox
+from qtpy.QtCore import QPoint, QPointF, Qt
+from qtpy.QtGui import QWheelEvent
+from qtpy.QtWidgets import QAbstractSpinBox, QMessageBox, QSlider
 from skimage.io import imsave
 from vispy.scene import ViewBox
 
@@ -422,6 +424,49 @@ def test_opening_a_second_widget_on_the_same_viewer_works():
     assert right == w2.navigator.handle_right
     wheel_handlers = [f for f in viewer.mouse_wheel_callbacks if f.__name__ == "on_mouse_wheel_zoom"]
     assert len(wheel_handlers) == 1
+
+
+def scroll(qapp, target, delta):
+    """Scrolls over a Qt widget, up for a positive delta (120 is one notch of
+    a mouse wheel)."""
+    position = QPointF(1, 1)
+    qapp.sendEvent(target, QWheelEvent(position, position, QPoint(0, 0), QPoint(0, delta),
+                                       Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False))
+
+
+@pytest.mark.parametrize("control", [QSlider, QAbstractSpinBox])
+def test_scrolling_over_the_frame_slider_or_its_number_changes_the_frame(loaded_widget, qapp, control):
+    """Each scroll step over the Frame slider, or over the number next to it,
+    moves one frame, however large the step; the image, the slider and the
+    number then show the same frame."""
+    w = loaded_widget
+    slider = w.navigator.slider
+    [target] = slider.native.findChildren(control)
+    [number] = slider.native.findChildren(QAbstractSpinBox)
+
+    for delta, frame in [(-120, 1), (-600, 2), (120, 1)]:
+        scroll(qapp, target, delta)
+        assert w.state.current_frame == frame
+        assert slider.value == frame
+        assert number.text() == str(frame)
+
+
+@pytest.mark.parametrize("control", [QSlider, QAbstractSpinBox])
+def test_scrolling_over_the_linking_distance_or_its_number_changes_the_setting(qapp, control):
+    """Scrolling over the linking distance's slider, or over the number next
+    to it, changes the setting, and the number shows the new setting."""
+    changed = []
+    settings = TrackingSettings(on_change=changed.append, on_apply=None, on_auto_resolve=None, on_resolve=None)
+    slider = next(c for c in settings.controls if c.name == "max_distance")
+    [target] = slider.native.findChildren(control)
+    [number] = slider.native.findChildren(QAbstractSpinBox)
+    for delta in (120, -240):
+        before = slider.value
+        scroll(qapp, target, delta)
+        assert (slider.value > before) == (delta > 0) and slider.value != before
+        assert settings.selection()[1].max_distance == slider.value
+        assert number.text() == str(slider.value)
+    assert changed == ["max_distance", "max_distance"]
 
 
 def test_zoom_is_kept_within_the_newest_widgets_limits():

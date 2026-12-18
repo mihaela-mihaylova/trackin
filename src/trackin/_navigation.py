@@ -3,7 +3,7 @@ keys (tap for one frame, hold to keep going)."""
 
 from magicgui.widgets import Container, Slider
 from qtpy.QtCore import QTimer
-from qtpy.QtWidgets import QSlider
+from qtpy.QtWidgets import QAbstractSpinBox, QSlider
 
 from ._layers import update_image
 
@@ -28,8 +28,10 @@ class Navigator:
         self.slider = Slider(name="image_index", label="Frame", min=0, max=0, step=1, value=0)
         self.slider.changed.connect(self.go_to_frame)
         self.container = Container(widgets=[self.slider])  # shows the slider with its label
-        for qslider in self.slider.native.findChildren(QSlider):
-            qslider.wheelEvent = self._frame_slider_wheel_event
+        # scrolling over the slider or the number next to it changes the frame
+        native = self.slider.native
+        for control in native.findChildren(QSlider) + native.findChildren(QAbstractSpinBox):
+            control.wheelEvent = self._frame_slider_wheel_event
 
     # go to following image
     def next_image(self, event=None):

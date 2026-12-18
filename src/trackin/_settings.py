@@ -10,7 +10,7 @@ import typing
 from magicgui.application import use_app
 from magicgui.widgets import CheckBox, ComboBox, Container, FloatSlider, Label, PushButton, Slider, create_widget
 from qtpy.QtCore import Qt
-from qtpy.QtWidgets import QMessageBox
+from qtpy.QtWidgets import QAbstractSpinBox, QMessageBox, QSlider
 
 from .core.trackers import available_trackers
 
@@ -39,6 +39,14 @@ def _control_for(field, annotation, value):
         return create_widget(value=value, annotation=annotation, name=field.name, label=label,
                              options={**NUMBER_RANGE, **limits})
     return create_widget(value=value, annotation=annotation, name=field.name, label=label)
+
+
+def _scroll_number_like_slider(slider):
+    """Make scrolling over the number next to a slider move the slider too,
+    so that both show the same value."""
+    [bar] = slider.native.findChildren(QSlider)
+    [number] = slider.native.findChildren(QAbstractSpinBox)
+    number.wheelEvent = bar.wheelEvent
 
 
 def confirm_slow_tracker(name, params):
@@ -128,6 +136,8 @@ class TrackingSettings:
         for f in dataclasses.fields(cls.Params):
             control = _control_for(f, hints[f.name], shown.get(f.name, getattr(defaults, f.name)))
             control.changed.connect(lambda *_, name=f.name: self.on_change(name))
+            if isinstance(control, (Slider, FloatSlider)):
+                _scroll_number_like_slider(control)
             self.controls.append(control)
         # as wide as the settings' labels, so that the drop-down lines up with
         # their controls (a checkbox has its text beside it instead)
