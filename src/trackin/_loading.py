@@ -6,7 +6,6 @@ session and the names of the output files)."""
 import os
 from datetime import datetime
 
-import numpy as np
 from napari.utils.notifications import show_info
 from qtpy.QtWidgets import QFileDialog, QMessageBox
 from skimage.io import imread
@@ -17,29 +16,9 @@ from .core.io import (
     read_detections_csv, read_track_file, tracks_table,
 )
 from ._interaction import show_messages, use_proposed_track
-from ._layers import update_image
+from ._layers import add_image_layer, update_image
 from ._settings import confirm_slow_tracker
 from .core.session import Session
-
-
-# adds white border to images to distinct it from background
-def add_white_border(image, border_size=1):
-    """Add a white border around the image."""
-    # Create a new image with a white border around the original image
-    new_image_shape = (
-        image.shape[0] + 2 * border_size,
-        image.shape[1] + 2 * border_size,
-        3 if image.ndim == 3 else 1  # Handle both grayscale and RGB images
-    )
-    
-    if image.ndim == 2:  # Grayscale image
-        new_image = np.ones(new_image_shape[:2], dtype=image.dtype) * 255  # White border
-        new_image[border_size:-border_size, border_size:-border_size] = image
-    else:  # RGB image
-        new_image = np.ones(new_image_shape, dtype=image.dtype) * 255  # White border
-        new_image[border_size:-border_size, border_size:-border_size, :] = image
-    
-    return new_image
 
 
 def load_images_from_folder(folder_path):
@@ -54,10 +33,7 @@ def load_images_from_folder(folder_path):
     unreadable = []
     for img in image_files:
         try:
-            image = imread(os.path.join(folder_path, img))
-            # Add white border to the image
-            image_with_border = add_white_border(image, border_size=2)
-            images.append(image_with_border)
+            images.append(imread(os.path.join(folder_path, img)))
         except Exception as e:
             print(f"Could not open image {img}: {e}")
             unreadable.append(img)
@@ -101,7 +77,7 @@ def open_images_folder(w, folder_path):
     w.state.images_folder = folder_path
     if w.state.images:
         w.viewer.layers.clear()
-        w.viewer.add_image(w.state.images[w.state.current_frame], name=os.path.basename(w.state.image_files[w.state.current_frame]))
+        add_image_layer(w)
         # napari fits the view to the image on add; use that as the
         # baseline for how far this dataset can be zoomed in/out
         fit_zoom = w.viewer.camera.zoom
@@ -177,8 +153,10 @@ def open_detections(w, csv_path):
     # Start inspection from the beginning, regardless of the frame
     # the viewer happened to be on before these detections were loaded
     w.state.current_frame = 0
-    w.navigator.image_slider.image_index.value = w.state.current_frame
+    w.navigator.slider.value = w.state.current_frame
 
+    # Fit the image to the window again, however it was zoomed and moved
+    w.viewer.reset_view()
     check_and_update_image(w)
 
     w.update_file_paths_display()

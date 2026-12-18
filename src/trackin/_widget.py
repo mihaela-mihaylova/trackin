@@ -1,9 +1,7 @@
 import os
-from functools import partial
-from magicgui import magicgui
+from magicgui.widgets import PushButton
 from qtpy.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
 from qtpy.QtCore import QSize, Qt, QTimer
-import napari
 import numpy as np
 from napari.utils.notifications import show_error, show_info
 from .plugin_state import PluginState
@@ -103,16 +101,15 @@ class TrackinWidget(QWidget):
         layout.addWidget(help_button, alignment=Qt.AlignRight)
 
         # The three load buttons, each calling its function with this widget
-        self.load_images_button = magicgui(
-            partial(_loading.choose_folder, self), call_button="Load Images", auto_call=True)
-        self.load_images_button.call_button.native.setToolTip(
+        self.load_images_button = PushButton(text="Load Images")
+        self.load_images_button.tooltip = (
             "Select a folder of image frames.\n"
             "Files must be named with numeric filenames (e.g. 0.png, 1.png, ...),\n"
             "one per frame, using a supported format: jpg, jpeg, png, tif, tiff, bmp, gif."
         )
-        self.load_detections_button = magicgui(
-            partial(_loading.load_detections, self), call_button="Load Detections", auto_call=True)
-        self.load_detections_button.call_button.native.setToolTip(
+        self.load_images_button.changed.connect(lambda: _loading.choose_folder(self))
+        self.load_detections_button = PushButton(text="Load Detections")
+        self.load_detections_button.tooltip = (
             "Select a CSV of detections for the loaded image frames.\n"
             "Required columns: tframe, y, x.\n"
             "Optional columns: displ_y, displ_x (default to 0 if omitted),\n"
@@ -120,19 +117,19 @@ class TrackinWidget(QWidget):
             "Any other columns (e.g. label, area) are kept and written to the\n"
             "output files; detections added by hand get -1 in them."
         )
-        self.add_track_file_button = magicgui(
-            partial(_loading.load_track_file, self), call_button="Add Track File", auto_call=True)
-        self.add_track_file_button.call_button.native.setToolTip(
+        self.load_detections_button.changed.connect(lambda: _loading.load_detections(self))
+        self.add_track_file_button = PushButton(text="Add Track File")
+        self.add_track_file_button.tooltip = (
             "Select a CSV of tracks accepted in a previous session, so new tracks\n"
             "continue numbering from where that session left off.\n"
             "Must start with these columns, in this order:\n"
             "tframe, y, x, displ_y, displ_x, track_no.\n"
             "Any further columns (e.g. label, area) are kept."
         )
+        self.add_track_file_button.changed.connect(lambda: _loading.load_track_file(self))
         load_row = QHBoxLayout()
         load_row.setSpacing(6)
         for button in (self.load_images_button, self.load_detections_button, self.add_track_file_button):
-            button.margins = (0, 0, 0, 0)
             load_row.addWidget(button.native)
         layout.addLayout(load_row)
         layout.addSpacing(8)
@@ -150,7 +147,7 @@ class TrackinWidget(QWidget):
                                                   on_resolve=self.resolve)
         layout.addWidget(as_section(self.tracking_settings.native))
 
-        layout.addWidget(as_section(self.navigator.image_slider.native))  # Add the slider widget
+        layout.addWidget(as_section(self.navigator.container.native))  # Add the slider widget
 
         # The Session Files panel with the output files' paths, hidden until a
         # detections file is loaded; update_file_paths_display() fills it in
@@ -270,7 +267,7 @@ class TrackinWidget(QWidget):
         show_messages(messages)
         use_proposed_track(self)
         self.state.current_frame = 0
-        self.navigator.image_slider.image_index.value = self.state.current_frame
+        self.navigator.slider.value = self.state.current_frame
         update_image(self)
         self.refresh_stats()
         self.focus()
@@ -320,7 +317,12 @@ class TrackinWidget(QWidget):
         # Check and clear the 'detections' layer if it exists
         if 'detections' in self.viewer.layers:
             self.viewer.layers['detections'].data = np.empty((0, 2))
+            self.state.point_indices = []
             self.viewer.layers['detections'].refresh()  # Ensure the layer refreshes
+
+        # Check and clear the 'track_point' layer if it exists
+        if 'track_point' in self.viewer.layers:
+            self.viewer.layers['track_point'].data = np.empty((0, 2))
 
         # Check and clear the 'track_lines' layer if it exists
         if 'track_lines' in self.viewer.layers:

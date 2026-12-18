@@ -5,9 +5,14 @@ from magicgui.widgets import Slider
 
 import numpy as np
 import pandas as pd
+from napari._vispy.camera import VispyCamera
 from napari.components import ViewerModel
-from qtpy.QtWidgets import QMessageBox
+from napari.layers import Image as ImageLayer
+from qtpy.QtCore import QPoint, QPointF, Qt
+from qtpy.QtGui import QWheelEvent
+from qtpy.QtWidgets import QAbstractSpinBox, QMessageBox, QSlider
 from skimage.io import imsave
+from vispy.scene import ViewBox
 
 import trackin._interaction as _interaction
 import trackin._layers as _layers
@@ -22,7 +27,6 @@ from trackin.core.session import Session
 from trackin.core.trackers import available_trackers
 from trackin.core.trackers.viterbi import ViterbiTracker
 from trackin._settings import TrackingSettings, confirm_slow_tracker
-from trackin._loading import add_white_border
 from trackin.core.io import check_and_add_displ_cols, generate_upd_track_filename, write_leftover_file
 from trackin.plugin_state import PluginState
 from trackin._viewer_setup import initialize_viewer
@@ -56,6 +60,21 @@ def load_dataset(folder, detections_csv, n_frames):
     _loading.open_images_folder(w, str(images_folder))
     _loading.open_detections(w, str(detections_file))
     return w
+
+
+def click(w, button=1, modifiers=(), at=None):
+    """Clicks at a point (y, x) on the image as napari does: each mouse
+    handler of the detections layer gets the click, in order."""
+    layer = w.viewer.layers["detections"]
+    event = SimpleNamespace(button=button, modifiers=list(modifiers), position=at, handled=False)
+    for callback in layer.mouse_drag_callbacks:
+        callback(layer, event)
+    return event
+
+
+def read_lines(path):
+    """The lines of a text file."""
+    return path.read_text().splitlines()
 
 
 @pytest.fixture
@@ -185,20 +204,52 @@ def test_check_detection_frames_accepts_when_all_frames_have_images():
     assert core_io.check_detection_frames(df, n_images=3) is None
 
 
-def test_add_white_border_grayscale():
-    image = np.zeros((10, 10), dtype=np.uint8)
-    bordered = add_white_border(image, border_size=2)
-    assert bordered.shape == (14, 14)
-    assert (bordered[0, :] == 255).all()  # border row is white
-    assert (bordered[2:-2, 2:-2] == 0).all()  # original data preserved
+def test_one_layer_shows_the_images_from_loading_them_on(dataset):
+    """Loading the images adds one layer, with the line around it; loading
+    the detections and changing the frame update it and add no other."""
+    images_folder, detections_file = dataset
+    w = stand_in_widget(ViewerModel())
+
+    _loading.open_images_folder(w, str(images_folder))
+    assert [layer.name for layer in w.viewer.layers] == ["Image"]
+    image_layer = w.viewer.layers["Image"]
+    assert image_layer.bounding_box.visible
+
+    _loading.open_detections(w, str(detections_file))
+    w.navigator.next_image()
+    assert [layer for layer in w.viewer.layers if isinstance(layer, ImageLayer)] == [image_layer]
+    assert image_layer.data is w.state.images[1]
 
 
-def test_add_white_border_rgb():
-    image = np.zeros((10, 10, 3), dtype=np.uint8)
-    bordered = add_white_border(image, border_size=2)
-    assert bordered.shape == (14, 14, 3)
-    assert (bordered[0, :, :] == 255).all()
-    assert (bordered[2:-2, 2:-2, :] == 0).all()
+def test_loading_detections_fits_the_image_to_the_window_again(dataset):
+    """Loading detections, the first time and again, shows the whole image as
+    after loading the images; changing the frame keeps the zoom and position."""
+    images_folder, detections_file = dataset
+    w = stand_in_widget(ViewerModel())
+    camera = w.viewer.camera
+    _loading.open_images_folder(w, str(images_folder))
+    zoom, center = camera.zoom, camera.center
+
+    for _ in range(2):
+        camera.zoom, camera.center = zoom * 0.6, (0, 5, 7)
+        _loading.open_detections(w, str(detections_file))
+        assert camera.zoom == pytest.approx(zoom)
+        assert camera.center == pytest.approx(center)
+
+    camera.zoom, camera.center = zoom * 3, (0, 5, 7)
+    w.navigator.next_image()
+    assert camera.zoom == pytest.approx(zoom * 3)
+    assert camera.center == pytest.approx((0, 5, 7))
+
+
+def test_images_are_shown_as_loaded_with_a_white_line_around(loaded_widget):
+    """The images are shown exactly as in their files, so a detection's
+    position is the same pixel on the screen; a white line drawn by napari
+    around the image shows where it ends."""
+    assert loaded_widget.state.images[0].shape == (40, 40)  # as written by write_dataset
+    frame_line = loaded_widget.viewer.layers["Image"].bounding_box
+    assert frame_line.visible
+    assert frame_line.line_color == pytest.approx([1, 1, 1, 1])  # white
 
 
 def test_write_leftover_file(tmp_path):
@@ -344,25 +395,13 @@ def test_delete_detection_d_key_no_op_when_track_is_empty_list():
     _interaction.delete_detection(w, None, use_key=True)  # must not raise
 
 
-class _FakeLayer:
-    """Minimal stand-in for a napari Points layer -- delete_det_by_key/
-    delete_det_by_mouse only need .data (mutable, indexable) and .refresh()."""
-
-    def __init__(self, data):
-        self.data = data
-
-    def refresh(self):
-        pass
-
-
 def test_delete_det_by_key_writes_updated_detections_file(tmp_path):
     """Deleting a detection via the 'D' key marked it as removed in
     the session's detections but never persisted that to the leftover file --
     unlike adding a detection, which already did via the same function."""
     w = load_dataset(tmp_path, "tframe,y,x\n0,10,20\n0,30,40\n", n_frames=1)
-    w.state.track = [-1]
-    layer = _FakeLayer(np.array([[10.0, 20.0], [30.0, 40.0]]))
-    _interaction.delete_det_by_key(w, layer, 0)
+    assert w.state.track == [0]  # detection 0 is on the track
+    _interaction.delete_detection(w, w.viewer.layers["detections"], use_key=True)  # D
 
     lines = (tmp_path / w.state.leftover_file).read_text().splitlines()
     assert lines[0] == "tframe,y,x,displ_y,displ_x"
@@ -376,24 +415,24 @@ def test_delete_det_by_key_shows_new_track_from_frame_0(tmp_path):
     w = load_dataset(tmp_path, "tframe,y,x\n0,10,20\n1,12,22\n1,30,40\n", n_frames=2)
     w.state.track = [0, 0]
     # the view and the slider are on frame 1
-    w.navigator.image_slider.image_index.value = 1
+    w.navigator.slider.value = 1
     assert w.state.current_frame == 1
 
-    _interaction.delete_det_by_key(w, _FakeLayer(np.array([[12.0, 22.0], [30.0, 40.0]])), 0)
+    _interaction.delete_detection(w, w.viewer.layers["detections"], use_key=True)  # D
 
     assert w.state.current_frame == 0
-    assert w.navigator.image_slider.image_index.value == 0
+    assert w.navigator.slider.value == 0
 
 
 def test_each_widget_has_its_own_navigator():
     """Two widgets each get their own Frame slider, arrow-key timers and
     held-key flags, so moving or holding a key in one leaves the other alone."""
     w1, w2 = stand_in_widget(), stand_in_widget()
-    assert w1.navigator.image_slider is not w2.navigator.image_slider
+    assert w1.navigator.slider is not w2.navigator.slider
     assert w1.navigator.right_timer is not w2.navigator.right_timer
 
-    w1.navigator.image_slider.image_index.max = 5
-    assert w2.navigator.image_slider.image_index.max == 0
+    w1.navigator.slider.max = 5
+    assert w2.navigator.slider.max == 0
 
     w1.navigator.right_key_held = True
     _navigation.start_timer(w1.navigator.right_timer)
@@ -426,6 +465,49 @@ def test_opening_a_second_widget_on_the_same_viewer_works():
     assert len(wheel_handlers) == 1
 
 
+def scroll(qapp, target, delta):
+    """Scrolls over a Qt widget, up for a positive delta (120 is one notch of
+    a mouse wheel)."""
+    position = QPointF(1, 1)
+    qapp.sendEvent(target, QWheelEvent(position, position, QPoint(0, 0), QPoint(0, delta),
+                                       Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False))
+
+
+@pytest.mark.parametrize("control", [QSlider, QAbstractSpinBox])
+def test_scrolling_over_the_frame_slider_or_its_number_changes_the_frame(loaded_widget, qapp, control):
+    """Each scroll step over the Frame slider, or over the number next to it,
+    moves one frame, however large the step; the image, the slider and the
+    number then show the same frame."""
+    w = loaded_widget
+    slider = w.navigator.slider
+    [target] = slider.native.findChildren(control)
+    [number] = slider.native.findChildren(QAbstractSpinBox)
+
+    for delta, frame in [(-120, 1), (-600, 2), (120, 1)]:
+        scroll(qapp, target, delta)
+        assert w.state.current_frame == frame
+        assert slider.value == frame
+        assert number.text() == str(frame)
+
+
+@pytest.mark.parametrize("control", [QSlider, QAbstractSpinBox])
+def test_scrolling_over_the_linking_distance_or_its_number_changes_the_setting(qapp, control):
+    """Scrolling over the linking distance's slider, or over the number next
+    to it, changes the setting, and the number shows the new setting."""
+    changed = []
+    settings = TrackingSettings(on_change=changed.append, on_apply=None, on_auto_resolve=None, on_resolve=None)
+    slider = next(c for c in settings.controls if c.name == "max_distance")
+    [target] = slider.native.findChildren(control)
+    [number] = slider.native.findChildren(QAbstractSpinBox)
+    for delta in (120, -240):
+        before = slider.value
+        scroll(qapp, target, delta)
+        assert (slider.value > before) == (delta > 0) and slider.value != before
+        assert settings.selection()[1].max_distance == slider.value
+        assert number.text() == str(slider.value)
+    assert changed == ["max_distance", "max_distance"]
+
+
 def test_zoom_is_kept_within_the_newest_widgets_limits():
     """The zoom limits come from the state of the widget set up on the
     viewer, not from another widget's state."""
@@ -436,12 +518,40 @@ def test_zoom_is_kept_within_the_newest_widgets_limits():
     assert viewer.camera.zoom == 2
 
 
+@pytest.mark.parametrize("scale, limit", [(-0.1, 0.5), (0.1, 30)])
+def test_pinching_stops_at_the_zoom_limits(qapp, scale, limit):
+    """Pinching out or in stops at the zoom limit, in the image drawn too,
+    and pinching on at the limit does not move the image."""
+    viewer = ViewerModel()
+    w = stand_in_widget(viewer)
+    initialize_viewer(w)
+    w.state.min_zoom, w.state.max_zoom = 0.5, 30
+    # napari's camera that draws the image, in a box of 800 x 600 without a window
+    box = ViewBox()
+    box.size = (800, 600)
+    drawn = VispyCamera(box, viewer.camera, viewer.dims)
+    viewer.camera.center, viewer.camera.zoom = (0, 300, 400), 1
+    viewer.mouse_over_canvas = True
+    viewer.cursor.position = (50, 60)
+
+    def pinch(times):
+        for _ in range(times):
+            box.camera.zoom(1 - scale, (60, 50))  # as vispy does, around the mouse (x, y)
+            drawn.on_draw(None)
+            qapp.processEvents()
+
+    pinch(40)
+    assert drawn.zoom == pytest.approx(limit)
+    center = viewer.camera.center
+    pinch(20)
+    assert drawn.zoom == pytest.approx(limit)
+    assert viewer.camera.center == pytest.approx(center)
+
+
 def test_delete_det_by_mouse_writes_updated_detections_file(tmp_path):
     """Same bug as the 'D' key path, via right-click deletion instead."""
     w = load_dataset(tmp_path, "tframe,y,x\n0,10,20\n0,30,40\n", n_frames=1)
-    layer = _FakeLayer(np.array([[10.0, 20.0], [30.0, 40.0]]))
-    event = SimpleNamespace(handled=False)
-    _interaction.delete_det_by_mouse(w, layer, 1, event)
+    event = click(w, button=2, at=(30, 40))  # right-click on detection 1
 
     lines = (tmp_path / w.state.leftover_file).read_text().splitlines()
     assert lines[0] == "tframe,y,x,displ_y,displ_x"
@@ -517,8 +627,8 @@ def test_update_image_draws_detections_of_file_without_track_no(tmp_path):
 
 def test_update_image_hides_deleted_detections(tmp_path):
     """A deleted detection keeps its position in the session's detections (active=False), but
-    must not be seen: it is drawn far off-screen, at the same place in the
-    layer, so the index of a clicked point still matches its detection."""
+    is not drawn: only active detections are, and point_indices says which
+    detection each drawn point is."""
     w = load_dataset(tmp_path, "tframe,y,x\n0,10,10\n0,15,5\n", n_frames=1)
     w.state.session.delete_detection(0, 1)  # the second detection, as D or right-click do
     w.state.track = [0]
@@ -526,7 +636,8 @@ def test_update_image_hides_deleted_detections(tmp_path):
     _layers.update_image(w)
 
     points = w.viewer.layers["detections"].data.tolist()
-    assert points == [[10, 10], [-1000000, -1000000]]
+    assert points == [[10, 10]]
+    assert w.state.point_indices == [0]
 
 
 def test_update_image_clears_points_on_frame_without_detections(tmp_path):
@@ -789,36 +900,17 @@ def test_add_detection_gets_no_value_in_extra_columns(tmp_path):
     """A detection added by shift-clicking didn't come from the detections
     file, so it gets -1 (NO_VALUE) in every extra column, in memory and in
     the leftover file."""
-    w = stand_in_widget()
-    w.state.session = Session(TrackingProblem(Detections(
-        [[Detection(10, 10, extra=(7,))], [Detection(20, 20, extra=(8,))]], extra_columns=["label"])))
-    w.state.session.tracker.propose_track()  # build any cached state before the edit
-    w.state.track = [0, 0]
-    w.state.current_frame = 0
-    w.state.output_folder = str(tmp_path)
-    w.state.leftover_file = "leftover.csv"
-    w.state.images = [np.zeros((50, 50)), np.zeros((50, 50))]
-    w.state.new_point_added = False
+    w = load_dataset(tmp_path, "tframe,y,x,label\n0,10,10,7\n1,20,20,8\n", n_frames=2)
 
-    # stand-ins for the napari points layer and the shift-click
-    layer = SimpleNamespace(
-        data=np.array([[10.0, 10.0]]),
-        size=np.array([20]),
-        border_width_is_relative=True,
-        world_to_data=lambda position: position,
-        refresh=lambda: None,
-    )
-    event = SimpleNamespace(button=1, modifiers=["Shift"], position=(30, 40))
-
-    _interaction.add_detection(w, layer, event)
+    click(w, modifiers=["Shift"], at=(30, 30))
 
     added = w.state.session.detections[(0, 1)]
     assert added.extra == (-1,)
     assert added.added is True
-    assert (tmp_path / "leftover.csv").read_text().splitlines() == [
+    assert read_lines(tmp_path / w.state.leftover_file) == [
         "tframe,y,x,displ_y,displ_x,label",
         "0,10,10,0,0,7",
-        "0,30,40,0,0,-1",
+        "0,30,30,0,0,-1",
         "1,20,20,0,0,8",
     ]
 
@@ -1016,21 +1108,90 @@ def test_read_detections_csv_refuses_file_separated_by_semicolons(tmp_path):
     assert "Its columns are: tframe;y;x." in str(error.value)
 
 
-def test_click_changes_the_edited_track_not_the_proposal():
+def test_click_changes_the_edited_track_not_the_proposal(loaded_widget):
     """The track being edited is a copy of the session's proposal: left-
     clicking a detection changes that copy (which W, Shift-Z, X and accept
     are given), while the session's proposal stays as the session made it."""
-    w = stand_in_widget()
-    w.state.session.proposal = [0, 0]  # the proposal
-    _interaction.use_proposed_track(w)
-    w.state.current_frame = 1
-    w.state.new_point_added = False
-    layer = SimpleNamespace(get_value=lambda position, world: 1)  # the click hits detection 1
+    w = loaded_widget
+    proposal = list(w.state.session.proposal)
+    other = 1 - w.state.track[0]  # the frame's other detection
 
-    _interaction.on_click(w, layer, SimpleNamespace(button=1, position=(5, 5)))
+    click(w, at=(10 if other == 0 else 30, 10))
 
-    assert w.state.track == [0, 1]
-    assert w.state.session.proposal == [0, 0]
+    assert w.state.track[0] == other
+    assert w.state.session.proposal == proposal
+
+
+def test_left_click_selects_detection_and_advances(loaded_widget):
+    """Left-clicking a detection puts it on the track and moves on to the
+    next frame."""
+    state = loaded_widget.state
+    other = 1 - state.track[0]
+    y = 10 if other == 0 else 30
+    click(loaded_widget, at=(y, 10))  # on the centre of the other detection
+
+    assert state.current_frame == 1
+    assert state.track[0] == other
+
+
+def test_right_click_deletes_detection_without_reproposing(loaded_widget, tmp_path):
+    """Right-clicking a detection that is not on the track deletes it: the
+    track stays as it is, the detection is no longer drawn, and the leftover
+    file loses it."""
+    state = loaded_widget.state
+    track = list(state.track)
+    other = 1 - track[0]
+    y = 10 if other == 0 else 30
+    event = click(loaded_widget, button=2, at=(y, 10))  # on the centre of the other detection
+
+    assert event.handled
+    assert state.track == track
+    assert not state.session.detections[(0, other)].active
+    assert len(loaded_widget.viewer.layers["detections"].data) == 1
+    assert len(read_lines(tmp_path / state.leftover_file)) == 1 + 5
+
+
+def test_d_key_deletes_track_detection_and_reproposes(loaded_widget):
+    """D deletes the track's detection in this frame and a new track is
+    proposed, without it."""
+    state = loaded_widget.state
+    t0_idx = state.track[0]
+    _interaction.delete_detection(loaded_widget, loaded_widget.viewer.layers["detections"], use_key=True)
+    assert not state.session.detections[(0, t0_idx)].active
+    assert state.track is not None and state.track[0] != t0_idx
+
+
+@pytest.mark.parametrize("press", [
+    lambda w: _interaction.delete_detection(w, w.viewer.layers["detections"], use_key=True),
+    _interaction.unassign_detection,
+], ids=["D", "U"])
+def test_d_and_u_say_so_when_the_track_has_a_gap_in_this_frame(loaded_widget, monkeypatch, press):
+    """D and U in a frame where the track has no detection show a message in
+    napari, and change nothing."""
+    w = loaded_widget
+    shown = []
+    monkeypatch.setattr(_interaction, "show_info", shown.append)
+    w.state.track[0] = -1
+    track = list(w.state.track)
+
+    press(w)
+
+    assert shown == ["The track has no detection in this frame."]
+    assert w.state.track == track
+    assert all(d.active for d in w.state.session.detections.frame(0))
+
+
+def test_shift_click_adds_detection(loaded_widget, tmp_path):
+    """Shift-click adds a detection where it is clicked: it is drawn and
+    written to the leftover file, and the same click does not also put it
+    on the track."""
+    state = loaded_widget.state
+    click(loaded_widget, modifiers=["Shift"], at=(20.0, 25.0))
+
+    assert state.current_frame == 0  # the same click must not select and advance
+    assert len(state.session.detections.frame(0)) == 3
+    assert len(loaded_widget.viewer.layers["detections"].data) == 3
+    assert "0,20,25,0,0" in read_lines(tmp_path / state.leftover_file)
 
 
 def test_session_from_dataframe_with_track_no_has_prior_tracks():
@@ -1074,8 +1235,7 @@ def test_after_the_last_track_is_accepted_no_track_is_drawn(tmp_path):
     _interaction.acceptTrack(w)  # Shift-Q
     assert w.state.track is None
     assert len(w.viewer.layers["track_point"].data) == 0
-    assert list(w.viewer.layers["detections"].size) == [20]  # not the track point's 35
-    assert (w.viewer.layers["detections"].data < 0).all()  # drawn off-screen
+    assert len(w.viewer.layers["detections"].data) == 0  # the accepted detection is not drawn
 
 
 def test_save_segment_refreshes_the_counts(tmp_path):
@@ -1168,7 +1328,7 @@ def test_open_images_folder_loads_the_images(tmp_path):
     assert w.state.image_files == ["0.png", "1.png", "2.png"]
     assert len(w.state.images) == 3
     assert w.state.current_frame == 0
-    assert w.navigator.image_slider.image_index.max == 2
+    assert w.navigator.slider.max == 2
 
 
 def test_open_detections_starts_a_tracking_session(tmp_path):

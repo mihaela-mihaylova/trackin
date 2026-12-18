@@ -6,7 +6,7 @@ from .core.session import Session
 
 class PluginState:
     def __init__(self):
-        self.images = []            # the loaded images (with a white border), in frame order
+        self.images = []            # the loaded images, in frame order
         self.image_files = []       # their file names, in the same order
         self.images_loaded = False  # a folder of images has been loaded
         self.images_folder = ''     # its path
@@ -18,6 +18,7 @@ class PluginState:
         self.session = Session()    # the tracking: data and actions
         self.current_frame = 0      # the frame shown
         self.track = []             # the track being edited: a copy of the session's proposal, with the user's clicks
+        self.point_indices = []     # which detection of the frame shown each drawn point is, in the layer's order
         self.n_detections_shown = None        # the "Detections" number shown
         self.n_connections_shown = None        # the "Connections" number shown
         # set for a moment after Shift-click adds a point, so the same click
