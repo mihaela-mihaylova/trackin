@@ -215,7 +215,6 @@ def acceptTrack(w, event=None):
 
      
 def saveSegment(w, event=None):
-    print("saveSegment triggered!")  # Add this line to check if the function is called
     show_messages(w.state.session.save_segment(w.state.track, w.state.current_frame))
     use_proposed_track(w)
     w.state.current_frame = 0  # Reset to the first frame (frame 0)
