@@ -5,9 +5,11 @@ from magicgui.widgets import Slider
 
 import numpy as np
 import pandas as pd
+from napari._vispy.camera import VispyCamera
 from napari.components import ViewerModel
 from qtpy.QtWidgets import QMessageBox
 from skimage.io import imsave
+from vispy.scene import ViewBox
 
 import trackin._interaction as _interaction
 import trackin._layers as _layers
@@ -430,6 +432,36 @@ def test_zoom_is_kept_within_the_newest_widgets_limits():
     w2.state.min_zoom, w2.state.max_zoom = 1, 2
     viewer.camera.zoom = 10
     assert viewer.camera.zoom == 2
+
+
+@pytest.mark.parametrize("scale, limit", [(-0.1, 0.5), (0.1, 30)])
+def test_pinching_stops_at_the_zoom_limits(qapp, scale, limit):
+    """Pinching out or in stops at the zoom limit, in the image drawn too,
+    and pinching on at the limit does not move the image."""
+    viewer = ViewerModel()
+    w = stand_in_widget(viewer)
+    initialize_viewer(w)
+    w.state.min_zoom, w.state.max_zoom = 0.5, 30
+    # napari's camera that draws the image, in a box of 800 x 600 without a window
+    box = ViewBox()
+    box.size = (800, 600)
+    drawn = VispyCamera(box, viewer.camera, viewer.dims)
+    viewer.camera.center, viewer.camera.zoom = (0, 300, 400), 1
+    viewer.mouse_over_canvas = True
+    viewer.cursor.position = (50, 60)
+
+    def pinch(times):
+        for _ in range(times):
+            box.camera.zoom(1 - scale, (60, 50))  # as vispy does, around the mouse (x, y)
+            drawn.on_draw(None)
+            qapp.processEvents()
+
+    pinch(40)
+    assert drawn.zoom == pytest.approx(limit)
+    center = viewer.camera.center
+    pinch(20)
+    assert drawn.zoom == pytest.approx(limit)
+    assert viewer.camera.center == pytest.approx(center)
 
 
 def test_delete_det_by_mouse_writes_updated_detections_file(tmp_path):

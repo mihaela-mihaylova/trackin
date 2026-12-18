@@ -3,6 +3,8 @@ keyboard shortcuts."""
 
 import weakref
 
+from qtpy.QtCore import QTimer
+
 from ._interaction import acceptTrack, deleteAllConnections, deleteSegment, delete_detection, saveSegment, unassign_detection
 
 ZOOM_STEP = 1.1  # multiplicative zoom change per wheel notch
@@ -17,10 +19,21 @@ def initialize_viewer(w):
 
     def clamp_camera_zoom(event=None):
         """Keep the camera zoom within the zoom limits (state.min_zoom, max_zoom)."""
-        zoom = w.viewer.camera.zoom
+        camera = w.viewer.camera
+        zoom = camera.zoom
         clamped = min(max(zoom, state.min_zoom), state.max_zoom)
         if clamped != zoom:
-            w.viewer.camera.zoom = clamped
+            if w.viewer.mouse_over_canvas:
+                # A pinch also moves the image, to keep the point under the
+                # mouse in place: move it only as far as the zoom limit needs
+                y, x = w.viewer.cursor.position[-2:]
+                z, center_y, center_x = camera.center
+                camera.center = (z, y + (center_y - y) * zoom / clamped,
+                                 x + (center_x - x) * zoom / clamped)
+            camera.zoom = clamped
+            # During a pinch napari doesn't redraw with a zoom set from here,
+            # so announce the zoom again right after, when it does
+            QTimer.singleShot(0, camera.events.zoom)
 
     def on_mouse_wheel_zoom(viewer, event):
         """Zoom the camera on plain mouse scroll, replacing napari's default
