@@ -14,6 +14,9 @@ from qtpy.QtCore import QTimer
 from ._layers import update_image
 from .core.io import append_to_combined_file, append_to_session_file, write_leftover_file
 
+# shown when D or U is pressed in a frame where the track has a gap
+NO_DETECTION_IN_FRAME = "The track has no detection in this frame."
+
 
 def save_accepted_track(w):
     """Write the track just accepted to the session file, and to the
@@ -79,7 +82,7 @@ def delete_detection(w, layer, event=None, use_key=False):
         if curr_track[w.state.current_frame] != -1:
             clicked_index = curr_track[w.state.current_frame]  # Use the tracked index if available
         else:
-            print("No detection found to delete with 'D' key.")
+            show_info(NO_DETECTION_IN_FRAME)
             return
 
     # If a valid point is found, determine if it's part of a track or a standard detection
@@ -249,8 +252,11 @@ def unassign_detection(w, event=None):
     proposed again; W then fixes the segment across the gap."""
     t = w.state.current_frame
     track = w.state.track
-    if not track or t >= len(track) or track[t] < 0:
-        print("No track detection in this frame to take off the track.")
+    if not track or t >= len(track):
+        print("No track to take a detection off.")
+        return
+    if track[t] < 0:
+        show_info(NO_DETECTION_IN_FRAME)
         return
     track[t] = -1
     update_image(w)

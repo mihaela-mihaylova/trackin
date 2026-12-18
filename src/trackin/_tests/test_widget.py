@@ -1161,6 +1161,26 @@ def test_d_key_deletes_track_detection_and_reproposes(loaded_widget):
     assert state.track is not None and state.track[0] != t0_idx
 
 
+@pytest.mark.parametrize("press", [
+    lambda w: _interaction.delete_detection(w, w.viewer.layers["detections"], use_key=True),
+    _interaction.unassign_detection,
+], ids=["D", "U"])
+def test_d_and_u_say_so_when_the_track_has_a_gap_in_this_frame(loaded_widget, monkeypatch, press):
+    """D and U in a frame where the track has no detection show a message in
+    napari, and change nothing."""
+    w = loaded_widget
+    shown = []
+    monkeypatch.setattr(_interaction, "show_info", shown.append)
+    w.state.track[0] = -1
+    track = list(w.state.track)
+
+    press(w)
+
+    assert shown == ["The track has no detection in this frame."]
+    assert w.state.track == track
+    assert all(d.active for d in w.state.session.detections.frame(0))
+
+
 def test_shift_click_adds_detection(loaded_widget, tmp_path):
     """Shift-click adds a detection where it is clicked: it is drawn and
     written to the leftover file, and the same click does not also put it
