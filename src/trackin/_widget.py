@@ -2,7 +2,6 @@ import os
 from magicgui.widgets import PushButton
 from qtpy.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
 from qtpy.QtCore import QSize, Qt, QTimer
-import napari
 import numpy as np
 from napari.utils.notifications import show_error, show_info
 from .plugin_state import PluginState
