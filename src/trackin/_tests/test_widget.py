@@ -517,8 +517,8 @@ def test_update_image_draws_detections_of_file_without_track_no(tmp_path):
 
 def test_update_image_hides_deleted_detections(tmp_path):
     """A deleted detection keeps its position in the session's detections (active=False), but
-    must not be seen: it is drawn far off-screen, at the same place in the
-    layer, so the index of a clicked point still matches its detection."""
+    is not drawn: only active detections are, and point_indices says which
+    detection each drawn point is."""
     w = load_dataset(tmp_path, "tframe,y,x\n0,10,10\n0,15,5\n", n_frames=1)
     w.state.session.delete_detection(0, 1)  # the second detection, as D or right-click do
     w.state.track = [0]
@@ -526,7 +526,8 @@ def test_update_image_hides_deleted_detections(tmp_path):
     _layers.update_image(w)
 
     points = w.viewer.layers["detections"].data.tolist()
-    assert points == [[10, 10], [-1000000, -1000000]]
+    assert points == [[10, 10]]
+    assert w.state.point_indices == [0]
 
 
 def test_update_image_clears_points_on_frame_without_detections(tmp_path):
@@ -789,7 +790,7 @@ def test_add_detection_gets_no_value_in_extra_columns(tmp_path):
     """A detection added by shift-clicking didn't come from the detections
     file, so it gets -1 (NO_VALUE) in every extra column, in memory and in
     the leftover file."""
-    w = stand_in_widget()
+    w = stand_in_widget(ViewerModel())
     w.state.session = Session(TrackingProblem(Detections(
         [[Detection(10, 10, extra=(7,))], [Detection(20, 20, extra=(8,))]], extra_columns=["label"])))
     w.state.session.tracker.propose_track()  # build any cached state before the edit
@@ -798,6 +799,7 @@ def test_add_detection_gets_no_value_in_extra_columns(tmp_path):
     w.state.output_folder = str(tmp_path)
     w.state.leftover_file = "leftover.csv"
     w.state.images = [np.zeros((50, 50)), np.zeros((50, 50))]
+    w.state.image_files = ["0.png", "1.png"]
     w.state.new_point_added = False
 
     # stand-ins for the napari points layer and the shift-click
@@ -1025,6 +1027,7 @@ def test_click_changes_the_edited_track_not_the_proposal():
     _interaction.use_proposed_track(w)
     w.state.current_frame = 1
     w.state.new_point_added = False
+    w.state.point_indices = [0, 1]  # both detections of the frame are drawn
     layer = SimpleNamespace(get_value=lambda position, world: 1)  # the click hits detection 1
 
     _interaction.on_click(w, layer, SimpleNamespace(button=1, position=(5, 5)))
@@ -1074,8 +1077,7 @@ def test_after_the_last_track_is_accepted_no_track_is_drawn(tmp_path):
     _interaction.acceptTrack(w)  # Shift-Q
     assert w.state.track is None
     assert len(w.viewer.layers["track_point"].data) == 0
-    assert list(w.viewer.layers["detections"].size) == [20]  # not the track point's 35
-    assert (w.viewer.layers["detections"].data < 0).all()  # drawn off-screen
+    assert len(w.viewer.layers["detections"].data) == 0  # the accepted detection is not drawn
 
 
 def test_save_segment_refreshes_the_counts(tmp_path):

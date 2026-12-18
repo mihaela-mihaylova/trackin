@@ -54,13 +54,13 @@ def update_image(w):
         if 0 <= frame_number < w.state.session.detections.n_frames:
             frame_data = w.state.session.detections.frame(frame_number)
             # Also called for a frame without detections, so the previous
-            # frame's points are cleared instead of staying on screen
-            # the positions of the frame's detections, which are drawn; a
-            # deleted detection is put far off-screen, so it isn't seen but
-            # keeps its place (a clicked point's place is its index)
+            # frame's points are cleared instead of staying on screen.
+            # Only active detections are drawn; point_indices says which
+            # detection each drawn point is.
+            w.state.point_indices = [idx for idx, d in enumerate(frame_data) if d.active]
             overlay_points(w, pd.DataFrame({
-                'y': [d.y if d.active else -1000000 for d in frame_data],
-                'x': [d.x if d.active else -1000000 for d in frame_data],
+                'y': [frame_data[idx].y for idx in w.state.point_indices],
+                'x': [frame_data[idx].x for idx in w.state.point_indices],
             }))
         draw_linking_preview(w)
 
@@ -114,10 +114,12 @@ def overlay_points(w, frame_data):
     # Check if track contains detection in this frame and apply custom styles for the track point
     frame = w.state.current_frame
     track_index = curr_track[frame] if frame < len(curr_track) else -1
-    if track_index != -1:
-        border_colors[track_index] = 'yellow'
-        sizes[track_index] = 35  # Increase the size of the track point
-        border_widths[track_index] = 3  # Thicker border for the track point
+    # the track's detection's place among the drawn points (-1: none)
+    track_place = w.state.point_indices.index(track_index) if track_index in w.state.point_indices else -1
+    if track_place != -1:
+        border_colors[track_place] = 'yellow'
+        sizes[track_place] = 35  # Increase the size of the track point
+        border_widths[track_place] = 3  # Thicker border for the track point
 
     # --- Apply updates only if attributes have changed ---
     if not np.array_equal(points_layer.size, sizes):
@@ -129,8 +131,8 @@ def overlay_points(w, frame_data):
 
     # --- Separate Track Point Layer ---
     # Check if there is a valid track point in this frame
-    if track_index != -1:
-        track_point = np.array([points[track_index]])  # Select only the current track point
+    if track_place != -1:
+        track_point = np.array([points[track_place]])  # Select only the current track point
     else:
         track_point = np.empty((0, 2))  # Empty array if no track point is present
 

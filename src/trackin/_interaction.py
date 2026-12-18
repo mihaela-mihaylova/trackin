@@ -8,7 +8,6 @@ core/io.py, which writes them to the output files."""
 
 import os
 
-import numpy as np
 from napari.utils.notifications import show_info
 from qtpy.QtCore import QTimer
 
@@ -51,6 +50,15 @@ def show_messages(messages):
         show_info(message)
 
 
+def _clicked_detection(w, layer, event):
+    """The detection under the mouse (its index in the frame shown), or None
+    if the click is not on a detection."""
+    point = layer.get_value(event.position, world=True)
+    if point is None or not 0 <= point < len(w.state.point_indices):
+        return None
+    return w.state.point_indices[point]
+
+
 def delete_detection(w, layer, event=None, use_key=False):
     """Delete detection or track detection based on right-click or 'D' key."""
     clicked_index = None
@@ -58,9 +66,8 @@ def delete_detection(w, layer, event=None, use_key=False):
     if not use_key:  # Called from mouse event
         if event.button != 2:  # Not a right-click: nothing to do here, let the
             return              # event fall through to napari's default pan/zoom.
-        click_position = event.position
-        print(f'clicked position:{click_position}')
-        clicked_index = layer.get_value(click_position, world=True)
+        print(f'clicked position:{event.position}')
+        clicked_index = _clicked_detection(w, layer, event)
         if clicked_index is None:
             return  # No valid point was clicked, exit
     else:  # Called using the 'D' key
@@ -93,8 +100,8 @@ def delete_detection(w, layer, event=None, use_key=False):
 def delete_det_by_key(w, layer, clicked_index):
     """Delete track detection using the 'D' key (or right-click on it), and
     show the new proposed track from frame 0."""
-    point_coords = layer.data[clicked_index].copy()
-    layer.data[clicked_index] = [-1000000, -1000000]
+    d = w.state.session.detections[(w.state.current_frame, clicked_index)]
+    point_coords = [d.y, d.x]
 
     node_name = f'D_{w.state.current_frame}_{clicked_index}'
     w.state.session.delete_detection(w.state.current_frame, clicked_index)
@@ -123,8 +130,8 @@ def delete_det_by_key(w, layer, clicked_index):
 
 def delete_det_by_mouse(w, layer, clicked_index, event):
     """Delete track detection using right-click."""
-    point_coords = layer.data[clicked_index].copy()
-    layer.data[clicked_index] = [-1000000, -1000000]
+    d = w.state.session.detections[(w.state.current_frame, clicked_index)]
+    point_coords = [d.y, d.x]
 
     node_name = f'D_{w.state.current_frame}_{clicked_index}'
     w.state.session.delete_detection(w.state.current_frame, clicked_index)
@@ -148,12 +155,9 @@ def on_click(w, layer, event):
         return
 
     if event.button == 1:  # Check for left mouse button click
-        click_position = event.position
+        clicked_index = _clicked_detection(w, layer, event)
 
-        # Check if the click is on a valid point using get_value() method
-        clicked_index = layer.get_value(click_position, world=True)
-
-        if clicked_index is not None and clicked_index >= 0:
+        if clicked_index is not None:
             # If a valid point was clicked, update the track and go to the next image
             w.state.track[w.state.current_frame] = clicked_index
             w.navigator.next_image()
@@ -175,33 +179,12 @@ def add_detection(w, layer, event):
             # Append the new point to the layer's data in data coordinates (pixels)
             new_point = [int(data_coords[0]), int(data_coords[1])]  # [y, x] format
 
-            # Add the new point to the existing points layer data
-            layer.data = np.vstack([layer.data, new_point])
-
-            # Determine the default point size (20) or get the minimum size of existing points
-            if len(layer.size) > 0:
-                point_size = 20
-
-            # Create a new size array matching the updated data length
-            new_size_array = np.full((len(layer.data),), point_size)
-
-            # Ensure the size of the track detection in the current frame is changed to 30
-            curr_track = w.state.track
-            if curr_track[w.state.current_frame] != -1:
-                track_index = curr_track[w.state.current_frame]  # Get the correct track index
-                new_size_array[track_index] = 30  # Set track point size to 30
-
-            # Update the size array with the correct shape
-            layer.size = new_size_array
-            layer.border_width_is_relative = False  # Ensure the border width is absolute
-
-            # Add the new detection to the tracking data and the graph
+            # Add the new detection to the tracking data and the graph, then
+            # draw the frame again, with the new point
             w.state.session.add_detection(w.state.current_frame, int(data_coords[0]), int(data_coords[1]))
+            update_image(w)
 
-            # Refresh the layer to display the new point
-            layer.refresh()
-
-            print(f"Added new point at data coordinates: {new_point}, with size: {point_size}")
+            print(f"Added new point at data coordinates: {new_point}")
 
             # save up-to-date version of the detections
             save_leftover_file(w)
