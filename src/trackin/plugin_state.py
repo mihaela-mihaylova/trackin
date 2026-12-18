@@ -6,7 +6,7 @@ from .core.session import Session
 
 class PluginState:
     def __init__(self):
-        self.images = []            # the loaded images (with a white border), in frame order
+        self.images = []            # the loaded images, in frame order
         self.image_files = []       # their file names, in the same order
         self.images_loaded = False  # a folder of images has been loaded
         self.images_folder = ''     # its path

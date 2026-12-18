@@ -6,7 +6,6 @@ session and the names of the output files)."""
 import os
 from datetime import datetime
 
-import numpy as np
 from napari.utils.notifications import show_info
 from qtpy.QtWidgets import QFileDialog, QMessageBox
 from skimage.io import imread
@@ -22,26 +21,6 @@ from ._settings import confirm_slow_tracker
 from .core.session import Session
 
 
-# adds white border to images to distinct it from background
-def add_white_border(image, border_size=1):
-    """Add a white border around the image."""
-    # Create a new image with a white border around the original image
-    new_image_shape = (
-        image.shape[0] + 2 * border_size,
-        image.shape[1] + 2 * border_size,
-        3 if image.ndim == 3 else 1  # Handle both grayscale and RGB images
-    )
-    
-    if image.ndim == 2:  # Grayscale image
-        new_image = np.ones(new_image_shape[:2], dtype=image.dtype) * 255  # White border
-        new_image[border_size:-border_size, border_size:-border_size] = image
-    else:  # RGB image
-        new_image = np.ones(new_image_shape, dtype=image.dtype) * 255  # White border
-        new_image[border_size:-border_size, border_size:-border_size, :] = image
-    
-    return new_image
-
-
 def load_images_from_folder(folder_path):
     """Load images in numerical order from a given folder. Also returns the
     names of the images that could not be opened, so they can be reported
@@ -54,10 +33,7 @@ def load_images_from_folder(folder_path):
     unreadable = []
     for img in image_files:
         try:
-            image = imread(os.path.join(folder_path, img))
-            # Add white border to the image
-            image_with_border = add_white_border(image, border_size=2)
-            images.append(image_with_border)
+            images.append(imread(os.path.join(folder_path, img)))
         except Exception as e:
             print(f"Could not open image {img}: {e}")
             unreadable.append(img)

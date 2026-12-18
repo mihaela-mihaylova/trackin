@@ -39,8 +39,14 @@ def update_image(w):
             # Just update the data of the existing image layer
             w.viewer.layers['Image'].data = w.state.images[w.state.current_frame]
         else:
-            # Create a new image layer if it doesn't exist
-            w.viewer.add_image(w.state.images[w.state.current_frame], name='Image')
+            # Create a new image layer if it doesn't exist, with a white line
+            # around it, so its edge shows against napari's dark background
+            image_layer = w.viewer.add_image(w.state.images[w.state.current_frame], name='Image')
+            image_layer.bounding_box.visible = True
+            image_layer.bounding_box.line_color = 'white'
+            image_layer.bounding_box.line_thickness = 1
+            image_layer.bounding_box.opacity = 0.3  # mostly transparent, so it looks faint
+            image_layer.bounding_box.points = False  # no dots at the corners
 
         # Restore the camera zoom and center position
         w.viewer.camera.zoom = current_zoom

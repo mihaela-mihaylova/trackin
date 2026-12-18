@@ -22,7 +22,6 @@ from trackin.core.session import Session
 from trackin.core.trackers import available_trackers
 from trackin.core.trackers.viterbi import ViterbiTracker
 from trackin._settings import TrackingSettings, confirm_slow_tracker
-from trackin._loading import add_white_border
 from trackin.core.io import check_and_add_displ_cols, generate_upd_track_filename, write_leftover_file
 from trackin.plugin_state import PluginState
 from trackin._viewer_setup import initialize_viewer
@@ -185,20 +184,14 @@ def test_check_detection_frames_accepts_when_all_frames_have_images():
     assert core_io.check_detection_frames(df, n_images=3) is None
 
 
-def test_add_white_border_grayscale():
-    image = np.zeros((10, 10), dtype=np.uint8)
-    bordered = add_white_border(image, border_size=2)
-    assert bordered.shape == (14, 14)
-    assert (bordered[0, :] == 255).all()  # border row is white
-    assert (bordered[2:-2, 2:-2] == 0).all()  # original data preserved
-
-
-def test_add_white_border_rgb():
-    image = np.zeros((10, 10, 3), dtype=np.uint8)
-    bordered = add_white_border(image, border_size=2)
-    assert bordered.shape == (14, 14, 3)
-    assert (bordered[0, :, :] == 255).all()
-    assert (bordered[2:-2, 2:-2, :] == 0).all()
+def test_images_are_shown_as_loaded_with_a_white_line_around(loaded_widget):
+    """The images are shown exactly as in their files, so a detection's
+    position is the same pixel on the screen; a white line drawn by napari
+    around the image shows where it ends."""
+    assert loaded_widget.state.images[0].shape == (40, 40)  # as written by write_dataset
+    frame_line = loaded_widget.viewer.layers["Image"].bounding_box
+    assert frame_line.visible
+    assert frame_line.line_color == pytest.approx([1, 1, 1, 1])  # white
 
 
 def test_write_leftover_file(tmp_path):
