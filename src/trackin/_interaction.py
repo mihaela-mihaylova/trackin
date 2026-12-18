@@ -117,7 +117,7 @@ def delete_det_by_key(w, layer, clicked_index):
     # frame 0, as after accepting a track or saving a segment
     w.state.current_frame = 0
     update_image(w)
-    w.navigator.image_slider.image_index.value = w.state.current_frame  # Sync the slider value
+    w.navigator.slider.value = w.state.current_frame  # Sync the slider value
     # Move keyboard focus off the slider's number box, back to the widget,
     # so keys like D and the arrows keep working
     w.focus()
@@ -208,7 +208,7 @@ def acceptTrack(w, event=None):
     use_proposed_track(w)
     w.state.current_frame = 0  # Reset to the first frame (frame 0)
     update_image(w)  # Update the displayed image
-    w.navigator.image_slider.image_index.value = w.state.current_frame  # Sync the slider value
+    w.navigator.slider.value = w.state.current_frame  # Sync the slider value
     w.refresh_stats()
     # Refocus the widget after handling the event
     w.focus()
@@ -219,7 +219,7 @@ def saveSegment(w, event=None):
     use_proposed_track(w)
     w.state.current_frame = 0  # Reset to the first frame (frame 0)
     update_image(w)
-    w.navigator.image_slider.image_index.value = w.state.current_frame  # Sync the slider value
+    w.navigator.slider.value = w.state.current_frame  # Sync the slider value
     w.refresh_stats()
     # Refocus the widget after handling the event
     w.focus()
@@ -230,7 +230,7 @@ def deleteSegment(w, event=None):
     use_proposed_track(w)
     w.state.current_frame = 0  # Reset to the first frame (frame 0)
     update_image(w)  # Update the displayed image
-    w.navigator.image_slider.image_index.value = w.state.current_frame  # Sync the slider value
+    w.navigator.slider.value = w.state.current_frame  # Sync the slider value
     w.refresh_stats()
     # Refocus the widget after handling the event
     w.focus()

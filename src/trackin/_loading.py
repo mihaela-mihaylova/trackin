@@ -153,7 +153,7 @@ def open_detections(w, csv_path):
     # Start inspection from the beginning, regardless of the frame
     # the viewer happened to be on before these detections were loaded
     w.state.current_frame = 0
-    w.navigator.image_slider.image_index.value = w.state.current_frame
+    w.navigator.slider.value = w.state.current_frame
 
     check_and_update_image(w)
 

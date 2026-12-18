@@ -372,24 +372,24 @@ def test_delete_det_by_key_shows_new_track_from_frame_0(tmp_path):
     w = load_dataset(tmp_path, "tframe,y,x\n0,10,20\n1,12,22\n1,30,40\n", n_frames=2)
     w.state.track = [0, 0]
     # the view and the slider are on frame 1
-    w.navigator.image_slider.image_index.value = 1
+    w.navigator.slider.value = 1
     assert w.state.current_frame == 1
 
     _interaction.delete_detection(w, w.viewer.layers["detections"], use_key=True)  # D
 
     assert w.state.current_frame == 0
-    assert w.navigator.image_slider.image_index.value == 0
+    assert w.navigator.slider.value == 0
 
 
 def test_each_widget_has_its_own_navigator():
     """Two widgets each get their own Frame slider, arrow-key timers and
     held-key flags, so moving or holding a key in one leaves the other alone."""
     w1, w2 = stand_in_widget(), stand_in_widget()
-    assert w1.navigator.image_slider is not w2.navigator.image_slider
+    assert w1.navigator.slider is not w2.navigator.slider
     assert w1.navigator.right_timer is not w2.navigator.right_timer
 
-    w1.navigator.image_slider.image_index.max = 5
-    assert w2.navigator.image_slider.image_index.max == 0
+    w1.navigator.slider.max = 5
+    assert w2.navigator.slider.max == 0
 
     w1.navigator.right_key_held = True
     _navigation.start_timer(w1.navigator.right_timer)
@@ -1192,7 +1192,7 @@ def test_open_images_folder_loads_the_images(tmp_path):
     assert w.state.image_files == ["0.png", "1.png", "2.png"]
     assert len(w.state.images) == 3
     assert w.state.current_frame == 0
-    assert w.navigator.image_slider.image_index.max == 2
+    assert w.navigator.slider.max == 2
 
 
 def test_open_detections_starts_a_tracking_session(tmp_path):

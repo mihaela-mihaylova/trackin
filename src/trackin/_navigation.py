@@ -1,7 +1,7 @@
 """Moving between frames: the Frame slider, and the Right and Left arrow
 keys (tap for one frame, hold to keep going)."""
 
-from magicgui import magicgui
+from magicgui.widgets import Container, Slider
 from qtpy.QtCore import QTimer
 from qtpy.QtWidgets import QSlider
 
@@ -25,12 +25,10 @@ class Navigator:
         self.right_key_held = False
         self.left_key_held = False
         # responsible for the image slider which moves when images are changed
-        self.image_slider = magicgui(
-            self.go_to_frame,
-            image_index={"widget_type": "Slider", "min": 0, "max": 0, "step": 1, "label": "Frame"},
-            auto_call=True,
-        )
-        for qslider in self.image_slider.image_index.native.findChildren(QSlider):
+        self.slider = Slider(name="image_index", label="Frame", min=0, max=0, step=1, value=0)
+        self.slider.changed.connect(self.go_to_frame)
+        self.container = Container(widgets=[self.slider])  # shows the slider with its label
+        for qslider in self.slider.native.findChildren(QSlider):
             qslider.wheelEvent = self._frame_slider_wheel_event
 
     # go to following image
@@ -40,7 +38,7 @@ class Navigator:
         if state.images:
             state.current_frame = (state.current_frame + 1) % len(state.images)
             update_image(self.w)
-            self.image_slider.image_index.value = state.current_frame  # Sync slider value
+            self.slider.value = state.current_frame  # Sync slider value
 
         # Refocus the widget after key press
         self.w.focus()
@@ -52,12 +50,12 @@ class Navigator:
         if state.images:
             state.current_frame = (state.current_frame - 1) % len(state.images)
             update_image(self.w)
-            self.image_slider.image_index.value = state.current_frame  # Sync slider value
+            self.slider.value = state.current_frame  # Sync slider value
 
         # Refocus the widget after key press
         self.w.focus()
 
-    def go_to_frame(self, image_index: int = 0):
+    def go_to_frame(self, image_index):
         """Update the displayed image based on the slider value."""
         state = self.w.state
         if image_index != state.current_frame:
@@ -81,11 +79,11 @@ class Navigator:
         """Update the maximum value of the slider based on the number of images."""
         state = self.w.state
         if state.images:
-            self.image_slider.image_index.max = len(state.images) - 1
-            self.image_slider.image_index.value = state.current_frame
+            self.slider.max = len(state.images) - 1
+            self.slider.value = state.current_frame
         else:
-            self.image_slider.image_index.max = 0
-            self.image_slider.image_index.value = 0
+            self.slider.max = 0
+            self.slider.value = 0
 
     def _maybe_start_repeat_right(self):
         """Only start auto-repeat if the key is still held after the initial delay."""
