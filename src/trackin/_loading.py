@@ -16,7 +16,7 @@ from .core.io import (
     read_detections_csv, read_track_file, tracks_table,
 )
 from ._interaction import show_messages, use_proposed_track
-from ._layers import update_image
+from ._layers import add_image_layer, update_image
 from ._settings import confirm_slow_tracker
 from .core.session import Session
 
@@ -77,7 +77,7 @@ def open_images_folder(w, folder_path):
     w.state.images_folder = folder_path
     if w.state.images:
         w.viewer.layers.clear()
-        w.viewer.add_image(w.state.images[w.state.current_frame], name=os.path.basename(w.state.image_files[w.state.current_frame]))
+        add_image_layer(w)
         # napari fits the view to the image on add; use that as the
         # baseline for how far this dataset can be zoomed in/out
         fit_zoom = w.viewer.camera.zoom

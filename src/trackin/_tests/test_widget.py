@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 from napari._vispy.camera import VispyCamera
 from napari.components import ViewerModel
+from napari.layers import Image as ImageLayer
 from qtpy.QtCore import QPoint, QPointF, Qt
 from qtpy.QtGui import QWheelEvent
 from qtpy.QtWidgets import QAbstractSpinBox, QMessageBox, QSlider
@@ -201,6 +202,23 @@ def test_check_detection_frames_rejects_negative_frames():
 def test_check_detection_frames_accepts_when_all_frames_have_images():
     df = pd.DataFrame({"tframe": [0, 2], "y": [1, 1], "x": [1, 1]})
     assert core_io.check_detection_frames(df, n_images=3) is None
+
+
+def test_one_layer_shows_the_images_from_loading_them_on(dataset):
+    """Loading the images adds one layer, with the line around it; loading
+    the detections and changing the frame update it and add no other."""
+    images_folder, detections_file = dataset
+    w = stand_in_widget(ViewerModel())
+
+    _loading.open_images_folder(w, str(images_folder))
+    assert [layer.name for layer in w.viewer.layers] == ["Image"]
+    image_layer = w.viewer.layers["Image"]
+    assert image_layer.bounding_box.visible
+
+    _loading.open_detections(w, str(detections_file))
+    w.navigator.next_image()
+    assert [layer for layer in w.viewer.layers if isinstance(layer, ImageLayer)] == [image_layer]
+    assert image_layer.data is w.state.images[1]
 
 
 def test_images_are_shown_as_loaded_with_a_white_line_around(loaded_widget):

@@ -28,6 +28,17 @@ ANGLES = np.linspace(0, 2 * np.pi, 12, endpoint=False)
 RING = 6 * np.column_stack([np.sin(ANGLES), np.cos(ANGLES)])
 
 
+def add_image_layer(w):
+    """Add the layer that shows the current frame's image, with a white line
+    around it, so its edge shows against napari's dark background."""
+    image_layer = w.viewer.add_image(w.state.images[w.state.current_frame], name='Image')
+    image_layer.bounding_box.visible = True
+    image_layer.bounding_box.line_color = 'white'
+    image_layer.bounding_box.line_thickness = 1
+    image_layer.bounding_box.opacity = 0.3  # mostly transparent, so it looks faint
+    image_layer.bounding_box.points = False  # no dots at the corners
+
+
 def update_image(w):
     """Update the displayed image and overlay CSV data without changing zoom level."""
     if w.state.images:
@@ -39,14 +50,7 @@ def update_image(w):
             # Just update the data of the existing image layer
             w.viewer.layers['Image'].data = w.state.images[w.state.current_frame]
         else:
-            # Create a new image layer if it doesn't exist, with a white line
-            # around it, so its edge shows against napari's dark background
-            image_layer = w.viewer.add_image(w.state.images[w.state.current_frame], name='Image')
-            image_layer.bounding_box.visible = True
-            image_layer.bounding_box.line_color = 'white'
-            image_layer.bounding_box.line_thickness = 1
-            image_layer.bounding_box.opacity = 0.3  # mostly transparent, so it looks faint
-            image_layer.bounding_box.points = False  # no dots at the corners
+            add_image_layer(w)
 
         # Restore the camera zoom and center position
         w.viewer.camera.zoom = current_zoom
