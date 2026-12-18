@@ -221,6 +221,27 @@ def test_one_layer_shows_the_images_from_loading_them_on(dataset):
     assert image_layer.data is w.state.images[1]
 
 
+def test_loading_detections_fits_the_image_to_the_window_again(dataset):
+    """Loading detections, the first time and again, shows the whole image as
+    after loading the images; changing the frame keeps the zoom and position."""
+    images_folder, detections_file = dataset
+    w = stand_in_widget(ViewerModel())
+    camera = w.viewer.camera
+    _loading.open_images_folder(w, str(images_folder))
+    zoom, center = camera.zoom, camera.center
+
+    for _ in range(2):
+        camera.zoom, camera.center = zoom * 0.6, (0, 5, 7)
+        _loading.open_detections(w, str(detections_file))
+        assert camera.zoom == pytest.approx(zoom)
+        assert camera.center == pytest.approx(center)
+
+    camera.zoom, camera.center = zoom * 3, (0, 5, 7)
+    w.navigator.next_image()
+    assert camera.zoom == pytest.approx(zoom * 3)
+    assert camera.center == pytest.approx((0, 5, 7))
+
+
 def test_images_are_shown_as_loaded_with_a_white_line_around(loaded_widget):
     """The images are shown exactly as in their files, so a detection's
     position is the same pixel on the screen; a white line drawn by napari

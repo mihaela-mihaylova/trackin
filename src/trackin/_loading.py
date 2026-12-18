@@ -155,6 +155,8 @@ def open_detections(w, csv_path):
     w.state.current_frame = 0
     w.navigator.slider.value = w.state.current_frame
 
+    # Fit the image to the window again, however it was zoomed and moved
+    w.viewer.reset_view()
     check_and_update_image(w)
 
     w.update_file_paths_display()

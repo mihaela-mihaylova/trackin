@@ -320,6 +320,10 @@ class TrackinWidget(QWidget):
             self.state.point_indices = []
             self.viewer.layers['detections'].refresh()  # Ensure the layer refreshes
 
+        # Check and clear the 'track_point' layer if it exists
+        if 'track_point' in self.viewer.layers:
+            self.viewer.layers['track_point'].data = np.empty((0, 2))
+
         # Check and clear the 'track_lines' layer if it exists
         if 'track_lines' in self.viewer.layers:
             self.viewer.layers['track_lines'].data = np.empty((0, 2, 2))
