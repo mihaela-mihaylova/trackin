@@ -57,6 +57,21 @@ def load_dataset(folder, detections_csv, n_frames):
     return w
 
 
+def click(w, button=1, modifiers=(), at=None):
+    """Clicks at a point (y, x) on the image as napari does: each mouse
+    handler of the detections layer gets the click, in order."""
+    layer = w.viewer.layers["detections"]
+    event = SimpleNamespace(button=button, modifiers=list(modifiers), position=at, handled=False)
+    for callback in layer.mouse_drag_callbacks:
+        callback(layer, event)
+    return event
+
+
+def read_lines(path):
+    """The lines of a text file."""
+    return path.read_text().splitlines()
+
+
 @pytest.fixture
 def dataset(tmp_path):
     """The standard small dataset written into the test's folder."""
@@ -337,25 +352,13 @@ def test_delete_detection_d_key_no_op_when_track_is_empty_list():
     _interaction.delete_detection(w, None, use_key=True)  # must not raise
 
 
-class _FakeLayer:
-    """Minimal stand-in for a napari Points layer -- delete_det_by_key/
-    delete_det_by_mouse only need .data (mutable, indexable) and .refresh()."""
-
-    def __init__(self, data):
-        self.data = data
-
-    def refresh(self):
-        pass
-
-
 def test_delete_det_by_key_writes_updated_detections_file(tmp_path):
     """Deleting a detection via the 'D' key marked it as removed in
     the session's detections but never persisted that to the leftover file --
     unlike adding a detection, which already did via the same function."""
     w = load_dataset(tmp_path, "tframe,y,x\n0,10,20\n0,30,40\n", n_frames=1)
-    w.state.track = [-1]
-    layer = _FakeLayer(np.array([[10.0, 20.0], [30.0, 40.0]]))
-    _interaction.delete_det_by_key(w, layer, 0)
+    assert w.state.track == [0]  # detection 0 is on the track
+    _interaction.delete_detection(w, w.viewer.layers["detections"], use_key=True)  # D
 
     lines = (tmp_path / w.state.leftover_file).read_text().splitlines()
     assert lines[0] == "tframe,y,x,displ_y,displ_x"
@@ -372,7 +375,7 @@ def test_delete_det_by_key_shows_new_track_from_frame_0(tmp_path):
     w.navigator.image_slider.image_index.value = 1
     assert w.state.current_frame == 1
 
-    _interaction.delete_det_by_key(w, _FakeLayer(np.array([[12.0, 22.0], [30.0, 40.0]])), 0)
+    _interaction.delete_detection(w, w.viewer.layers["detections"], use_key=True)  # D
 
     assert w.state.current_frame == 0
     assert w.navigator.image_slider.image_index.value == 0
@@ -432,9 +435,7 @@ def test_zoom_is_kept_within_the_newest_widgets_limits():
 def test_delete_det_by_mouse_writes_updated_detections_file(tmp_path):
     """Same bug as the 'D' key path, via right-click deletion instead."""
     w = load_dataset(tmp_path, "tframe,y,x\n0,10,20\n0,30,40\n", n_frames=1)
-    layer = _FakeLayer(np.array([[10.0, 20.0], [30.0, 40.0]]))
-    event = SimpleNamespace(handled=False)
-    _interaction.delete_det_by_mouse(w, layer, 1, event)
+    event = click(w, button=2, at=(30, 40))  # right-click on detection 1
 
     lines = (tmp_path / w.state.leftover_file).read_text().splitlines()
     assert lines[0] == "tframe,y,x,displ_y,displ_x"
@@ -783,37 +784,17 @@ def test_add_detection_gets_no_value_in_extra_columns(tmp_path):
     """A detection added by shift-clicking didn't come from the detections
     file, so it gets -1 (NO_VALUE) in every extra column, in memory and in
     the leftover file."""
-    w = stand_in_widget(ViewerModel())
-    w.state.session = Session(TrackingProblem(Detections(
-        [[Detection(10, 10, extra=(7,))], [Detection(20, 20, extra=(8,))]], extra_columns=["label"])))
-    w.state.session.tracker.propose_track()  # build any cached state before the edit
-    w.state.track = [0, 0]
-    w.state.current_frame = 0
-    w.state.output_folder = str(tmp_path)
-    w.state.leftover_file = "leftover.csv"
-    w.state.images = [np.zeros((50, 50)), np.zeros((50, 50))]
-    w.state.image_files = ["0.png", "1.png"]
-    w.state.new_point_added = False
+    w = load_dataset(tmp_path, "tframe,y,x,label\n0,10,10,7\n1,20,20,8\n", n_frames=2)
 
-    # stand-ins for the napari points layer and the shift-click
-    layer = SimpleNamespace(
-        data=np.array([[10.0, 10.0]]),
-        size=np.array([20]),
-        border_width_is_relative=True,
-        world_to_data=lambda position: position,
-        refresh=lambda: None,
-    )
-    event = SimpleNamespace(button=1, modifiers=["Shift"], position=(30, 40))
-
-    _interaction.add_detection(w, layer, event)
+    click(w, modifiers=["Shift"], at=(30, 30))
 
     added = w.state.session.detections[(0, 1)]
     assert added.extra == (-1,)
     assert added.added is True
-    assert (tmp_path / "leftover.csv").read_text().splitlines() == [
+    assert read_lines(tmp_path / w.state.leftover_file) == [
         "tframe,y,x,displ_y,displ_x,label",
         "0,10,10,0,0,7",
-        "0,30,40,0,0,-1",
+        "0,30,30,0,0,-1",
         "1,20,20,0,0,8",
     ]
 
@@ -1011,22 +992,70 @@ def test_read_detections_csv_refuses_file_separated_by_semicolons(tmp_path):
     assert "Its columns are: tframe;y;x." in str(error.value)
 
 
-def test_click_changes_the_edited_track_not_the_proposal():
+def test_click_changes_the_edited_track_not_the_proposal(loaded_widget):
     """The track being edited is a copy of the session's proposal: left-
     clicking a detection changes that copy (which W, Shift-Z, X and accept
     are given), while the session's proposal stays as the session made it."""
-    w = stand_in_widget()
-    w.state.session.proposal = [0, 0]  # the proposal
-    _interaction.use_proposed_track(w)
-    w.state.current_frame = 1
-    w.state.new_point_added = False
-    w.state.point_indices = [0, 1]  # both detections of the frame are drawn
-    layer = SimpleNamespace(get_value=lambda position, world: 1)  # the click hits detection 1
+    w = loaded_widget
+    proposal = list(w.state.session.proposal)
+    other = 1 - w.state.track[0]  # the frame's other detection
 
-    _interaction.on_click(w, layer, SimpleNamespace(button=1, position=(5, 5)))
+    click(w, at=(10 if other == 0 else 30, 10))
 
-    assert w.state.track == [0, 1]
-    assert w.state.session.proposal == [0, 0]
+    assert w.state.track[0] == other
+    assert w.state.session.proposal == proposal
+
+
+def test_left_click_selects_detection_and_advances(loaded_widget):
+    """Left-clicking a detection puts it on the track and moves on to the
+    next frame."""
+    state = loaded_widget.state
+    other = 1 - state.track[0]
+    y = 10 if other == 0 else 30
+    click(loaded_widget, at=(y, 10))  # on the centre of the other detection
+
+    assert state.current_frame == 1
+    assert state.track[0] == other
+
+
+def test_right_click_deletes_detection_without_reproposing(loaded_widget, tmp_path):
+    """Right-clicking a detection that is not on the track deletes it: the
+    track stays as it is, the detection is no longer drawn, and the leftover
+    file loses it."""
+    state = loaded_widget.state
+    track = list(state.track)
+    other = 1 - track[0]
+    y = 10 if other == 0 else 30
+    event = click(loaded_widget, button=2, at=(y, 10))  # on the centre of the other detection
+
+    assert event.handled
+    assert state.track == track
+    assert not state.session.detections[(0, other)].active
+    assert len(loaded_widget.viewer.layers["detections"].data) == 1
+    assert len(read_lines(tmp_path / state.leftover_file)) == 1 + 5
+
+
+def test_d_key_deletes_track_detection_and_reproposes(loaded_widget):
+    """D deletes the track's detection in this frame and a new track is
+    proposed, without it."""
+    state = loaded_widget.state
+    t0_idx = state.track[0]
+    _interaction.delete_detection(loaded_widget, loaded_widget.viewer.layers["detections"], use_key=True)
+    assert not state.session.detections[(0, t0_idx)].active
+    assert state.track is not None and state.track[0] != t0_idx
+
+
+def test_shift_click_adds_detection(loaded_widget, tmp_path):
+    """Shift-click adds a detection where it is clicked: it is drawn and
+    written to the leftover file, and the same click does not also put it
+    on the track."""
+    state = loaded_widget.state
+    click(loaded_widget, modifiers=["Shift"], at=(20.0, 25.0))
+
+    assert state.current_frame == 0  # the same click must not select and advance
+    assert len(state.session.detections.frame(0)) == 3
+    assert len(loaded_widget.viewer.layers["detections"].data) == 3
+    assert "0,20,25,0,0" in read_lines(tmp_path / state.leftover_file)
 
 
 def test_session_from_dataframe_with_track_no_has_prior_tracks():
