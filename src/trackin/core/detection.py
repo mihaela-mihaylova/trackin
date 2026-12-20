@@ -4,6 +4,8 @@ built from."""
 import copy
 from dataclasses import dataclass
 
+import pandas as pd
+
 from .io import TRACKING_COLUMNS
 
 DetId = tuple[int, int]
@@ -63,8 +65,11 @@ class Detections:
         # Read column by column rather than row by row, so each column keeps its
         # own type: a row mixes whole numbers with e.g. text or decimals in the
         # extra columns, and would otherwise turn all of them into one type
-        columns = ['y', 'x', 'displ_y', 'displ_x'] + (['track_no'] if has_prior_tracks else [])
-        positions = zip(*(df[c].tolist() for c in columns))
+        values = [df[c].tolist() for c in ['y', 'x', 'displ_y', 'displ_x']]
+        if has_prior_tracks:
+            # an empty track_no means no earlier track
+            values.append([None if pd.isna(n) else n for n in df['track_no'].tolist()])
+        positions = zip(*values)
         extras = zip(*(df[c].tolist() for c in extra_columns)) if extra_columns else ([()] * len(df))
         for t, position, extra in zip(df['tframe'].tolist(), positions, extras):
             frames[int(t)].append(Detection(*position, extra=tuple(extra)))

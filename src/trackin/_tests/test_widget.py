@@ -22,12 +22,14 @@ import trackin.core.io as core_io
 import trackin._widget as widget
 from trackin.core.detection import Detection, Detections
 from trackin.core.problem import TrackingProblem
-from trackin.core.scoring import LinkingParams
+from trackin.core.scoring import LinkingParams, candidate_links
 from trackin.core.session import Session
 from trackin.core.trackers import available_trackers
 from trackin.core.trackers.viterbi import ViterbiTracker
 from trackin._settings import TrackingSettings, confirm_slow_tracker
-from trackin.core.io import check_and_add_displ_cols, generate_upd_track_filename, write_leftover_file
+from trackin.core.io import (
+    check_and_add_displ_cols, generate_upd_track_filename, read_detections_csv, write_leftover_file,
+)
 from trackin.plugin_state import PluginState
 from trackin._viewer_setup import initialize_viewer
 from trackin._tests.stand_in_widget import stand_in_widget
@@ -862,6 +864,47 @@ def test_write_leftover_file_writes_extra_columns(tmp_path):
         "0,10,20,0,0,7,cell_A",
         "1,30,40,0,0,9,",
     ]
+
+
+def test_write_leftover_file_keeps_earlier_track_numbers(tmp_path):
+    """If the detections file had track numbers from an earlier run, the
+    leftover file keeps them in track_no, before the extra columns. It is
+    empty for a detection added by hand, which has no earlier track."""
+    data = Detections([
+        [Detection(10, 20, prior_track=7, extra=("A",)), Detection(50, 60, added=True, extra=(-1,))],
+        [Detection(30, 40, prior_track=7, active=False, extra=("B",))],
+    ], has_prior_tracks=True, extra_columns=["label"])
+
+    write_leftover_file(tmp_path / "out.csv", data)
+
+    assert (tmp_path / "out.csv").read_text().splitlines() == [
+        "tframe,y,x,displ_y,displ_x,track_no,label",
+        "0,10,20,0,0,7,A",
+        "0,50,60,0,0,,-1",
+    ]
+
+
+def test_leftover_file_with_empty_track_numbers_can_be_loaded(tmp_path):
+    """A leftover file in which some track_no are empty is read back with
+    the same track numbers, and None for the empty ones. Two detections
+    without a number don't count as one earlier track."""
+    data = Detections([
+        [Detection(10, 20, prior_track=7), Detection(50, 60, added=True)],
+        [Detection(90, 20, prior_track=7), Detection(130, 60, added=True)],
+    ], has_prior_tracks=True)
+    write_leftover_file(tmp_path / "out.csv", data)
+
+    session = Session.from_dataframe(read_detections_csv(tmp_path / "out.csv"))
+
+    loaded = session.detections
+    assert [[d.prior_track for d in loaded.frame(t)] for t in range(2)] == [[7, None], [7, None]]
+    # both pairs are 80 px apart, too far for a link unless the earlier
+    # track has it
+    links = candidate_links(session.problem, LinkingParams())
+    assert [(link.source, link.target) for link in links] == [((0, 0), (1, 0))]
+    # saving it again gives the same file
+    write_leftover_file(tmp_path / "again.csv", loaded)
+    assert (tmp_path / "again.csv").read_text() == (tmp_path / "out.csv").read_text()
 
 
 def test_accept_track_writes_extra_columns(tmp_path):

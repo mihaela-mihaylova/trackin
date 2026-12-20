@@ -36,7 +36,12 @@ def read_detections_csv(csv_path):
             f"The file must have the columns tframe, y and x, but it has no {', '.join(missing)}.\n"
             f"Its columns are: {', '.join(str(c) for c in df.columns)}."
         )
-    return df.astype({c: int for c in TRACKING_COLUMNS if c in df.columns})
+    types = {c: int for c in TRACKING_COLUMNS if c in df.columns}
+    if 'track_no' in df.columns and df['track_no'].isna().any():
+        # whole numbers that may be missing: a detection added by hand has
+        # no earlier track, so its track_no is empty in the leftover file
+        types['track_no'] = 'Int64'
+    return df.astype(types)
 
  # adds these displacement columns with value 0, in case they are not present
 def check_and_add_displ_cols(df):
@@ -168,15 +173,18 @@ def csv_value(value):
 def write_leftover_file(path, detections):
     """Write the detections that are still available (not deleted, and not
     used in an accepted track) to the file at `path`: tframe, y, x,
-    displ_y, displ_x and the extra columns. Tracking can be continued later
-    from this file."""
+    displ_y, displ_x, track_no (only if the detections file had track
+    numbers from an earlier run; empty for a detection without one) and the
+    extra columns. Tracking can be continued later from this file."""
     with open(path, "w") as f:
         f.write("tframe,y,x,displ_y,displ_x"
+                + (",track_no" if detections.has_prior_tracks else "")
                 + "".join("," + csv_value(c) for c in detections.extra_columns) + "\n")
         for t in range(detections.n_frames):
             for d in detections.frame(t):
                 if d.active:
                     f.write(f"{t},{d.y},{d.x},{d.displ_y},{d.displ_x}"
+                            + ("," + csv_value(d.prior_track) if detections.has_prior_tracks else "")
                             + "".join("," + csv_value(v) for v in d.extra) + "\n")
 
 def append_to_session_file(path, track_no, track, detections):
