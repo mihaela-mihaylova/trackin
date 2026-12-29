@@ -57,7 +57,8 @@ def confirm_slow_tracker(name, params):
         return True
     answer = QMessageBox.question(
         None, "MaxSAT Can Be Slow",
-        "With frames skipped, MaxSAT can take minutes or longer, and napari does not respond until it is done.\n\n"
+        "With frames skipped, MaxSAT usually takes seconds, but on some movies it can take minutes or longer, "
+        "and napari does not respond until it is done.\n\n"
         "Min-cost flow also finds a global optimum and is usually faster.\n\nUse MaxSAT anyway?",
         QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
     return answer == QMessageBox.Yes
