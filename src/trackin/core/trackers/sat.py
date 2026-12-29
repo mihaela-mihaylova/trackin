@@ -7,15 +7,17 @@ clause weighted by its gain. (The original also gives every detection a start
 and an end variable, which only fill these constraints up to exactly one, so
 they are left out.)
 
-Links that share no detection, directly or through other links, do not
-constrain each other. The links therefore fall into independent groups, and
-each group is solved on its own, which gives the same optimum as one formula
-for the whole movie, many times faster. After an edit only the groups whose
-links changed are solved again. Without gap closing the groups are small
-(links between two frames among neighbouring cells), and most are a single
-link that needs no solver. With ``max_gap`` > 0 the jumps connect nearly
-everything into one group, so large movies remain slow; the min-cost tracker
-finds the same optimum in seconds.
+Links with the same source or the same target compete, directly or through
+other links; all others can be chosen independently. The links therefore fall
+into independent groups, and each group is solved on its own, which gives the
+same optimum as one formula for the whole movie, many times faster. After an
+edit only the groups whose links changed are solved again. Without gap closing
+the groups are small (links between two frames among neighbouring cells), and
+most are a single link that needs no solver. With ``max_gap`` > 0 the jumps
+connect nearly everything into one group. Each group is therefore made smaller
+before it is solved (see data_reduction.py). Movies where many links are about
+equally good can still be slow; the min-cost tracker finds the same optimum in
+seconds.
 
 Fixed links get an extra weight larger than any possible total gain, so they
 are always part of the solution whenever they can be satisfied together.
@@ -27,6 +29,7 @@ import importlib.util
 
 from ..detection import DetId
 from .base import GlobalSolverTracker, LinkKey, WeightedLink
+from .data_reduction import solve_in_parts
 
 
 def max_sat_links(links: list[WeightedLink]) -> list[WeightedLink]:
@@ -114,7 +117,7 @@ class SatTracker(GlobalSolverTracker):
             for a in sources:
                 self._chosen.pop(a, None)
             if len(links) > 1:
-                links = max_sat_links(links)
+                links = solve_in_parts(links, max_sat_links)
             # (a group of one link has nothing to decide: its gain is positive)
             self._chosen.update((a, b) for a, b, _ in links)
         self._touched = {}
